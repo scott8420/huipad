@@ -1,0 +1,21 @@
+# huipad -- let the logged-in user read the Huion KD100 keypad (s002, M1)
+# and send keys through uinput (s003, M2).
+#
+# Installed once with sudo by install-udev.sh into /etc/udev/rules.d/.
+# uaccess gives the person at the seat an ACL on the node, so huipadd runs as
+# you, not root. The number must stay below 73 (73-seat-late applies uaccess).
+#
+# 256c:006d is also the GT2401 pen display's id: udev cannot see the HID name
+# on a hidraw node, so these lines tag both devices' nodes. huipadd itself
+# picks the KD100 by name.
+
+# Every key, as a bitmask report (the kernel's evdev Pad drops keys 10+).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="256c", ATTRS{idProduct}=="006d", TAG+="uaccess"
+
+# The kernel's evdev nodes for the same device -- huipadd reads the Dial.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="256c", ATTRS{idProduct}=="006d", TAG+="uaccess"
+
+# uinput (s003, M2): huipadd sends keystrokes and wheel through a virtual
+# device. Note this lets any program in your session create input devices --
+# the same trade input-remapper and ydotool make.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

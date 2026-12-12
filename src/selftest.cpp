@@ -13,6 +13,8 @@
 
 #include "model/Document.hpp"
 #include "model/Drawers.hpp"
+#include "model/Kd100.hpp"
+#include "model/Keymap.hpp"
 #include "model/Recents.hpp"
 #include "model/Shortcuts.hpp"
 #include "model/Stones.hpp"
@@ -21,6 +23,8 @@
 #include "model/TileText.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <linux/input-event-codes.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -80,7 +84,7 @@ void roundtrip(const std::vector<model::FlatLine>& flat,
 }  // namespace
 
 int main() {
-    std::cout << "huipad_selftest -- recents pump + textmap mapping\n";
+    std::cout << "huipad_selftest -- recents pump + textmap mapping + kd100 decoder\n";
 
     // ── Undo -- the one door, two pictures, gestures, merging (s046) ──────────
     {
@@ -519,6 +523,277 @@ int main() {
         }
         check("tile: the cap counts characters, not bytes",
               tile::codepoints("\xc3\xa9t\xc3\xa9") == 3);   // "été"
+    }
+
+    // ── KD100 -- decoder, table, discovery, dial (s002) ─────────────────────
+    {
+        std::cout << "\n-- kd100 --\n";
+        namespace kd = model::kd100;
+        using Bytes = std::vector<std::uint8_t>;
+        const auto report = [](int byte, std::uint8_t bits) {
+            Bytes r{0xf7, 0xe0, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0};
+            if (byte >= 0) r[static_cast<std::size_t>(byte)] |= bits;
+            return r;
+        };
+
+        // The table: every control exactly once, no bit claimed twice.
+        {
+            std::vector<int> seen(kd::kControlCount, 0);
+            bool dup_bit = false, in_range = true;
+            for (const auto& a : kd::kTable) {
+                if (a.control < 0 || a.control >= kd::kControlCount) { in_range = false; continue; }
+                ++seen[static_cast<std::size_t>(a.control)];
+                for (const auto& b : kd::kTable)
+                    if (&a != &b && a.byte == b.byte && (a.mask & b.mask)) dup_bit = true;
+            }
+            check("kd100: table ids in range", in_range);
+            check("kd100: every control has exactly one bit",
+                  std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+            check("kd100: no bit claimed twice", !dup_bit);
+            check("kd100: table rows are single bits",
+                  std::all_of(std::begin(kd::kTable), std::end(kd::kTable),
+                              [](const kd::Bit& b) { return b.mask && !(b.mask & (b.mask - 1)); }));
+        }
+
+        // Every row of the measured table decodes to its control, alone.
+        {
+            int ok = 0;
+            for (const auto& b : kd::kTable) {
+                const auto d = kd::decode(report(b.byte, b.mask));
+                if (d.is_key_report && d.held == (kd::Held{1} << b.control) && d.unmapped.empty()) ++ok;
+            }
+            check("kd100: each measured bit decodes to its control alone",
+                  ok == static_cast<int>(std::size(kd::kTable)), std::to_string(ok));
+        }
+        check("kd100: s001 sample -- b6:04 is the dial button",
+              kd::decode(report(6, 0x04)).held == (kd::Held{1} << kd::kDialButton));
+        check("kd100: s001 sample -- b5:80 is key 17",
+              kd::decode(report(5, 0x80)).held == (kd::Held{1} << 17));
+        check("kd100: s001 sample -- b6:02 is key 16",
+              kd::decode(report(6, 0x02)).held == (kd::Held{1} << 16));
+        {
+            const auto d = kd::decode(report(-1, 0));
+            check("kd100: all-zero payload is a key report with nothing held",
+                  d.is_key_report && d.held == 0 && d.unmapped.empty());
+        }
+        {
+            Bytes r = report(4, 0x01); r[5] = 0x02; r[6] = 0x04;
+            check("kd100: a chord holds all its keys",
+                  kd::decode(r).held == ((kd::Held{1} << 1) | (kd::Held{1} << 10) | (kd::Held{1} << kd::kDialButton)));
+        }
+        {
+            const auto d = kd::decode(report(6, 0x08 | 0x04));
+            check("kd100: an unknown bit is reported, known bits still decode",
+                  d.held == (kd::Held{1} << kd::kDialButton) && d.unmapped.size() == 1 &&
+                  d.unmapped[0].byte == 6 && d.unmapped[0].bits == 0x08);
+            check("kd100: s003 sample -- b6:01 is key 18",
+                  kd::decode(report(6, 0x01)).held == (kd::Held{1} << 18) && kd::decode(report(6, 0x01)).unmapped.empty());
+            const auto t = kd::decode(report(9, 0x10));
+            check("kd100: a set bit past the key bytes is reported",
+                  t.held == 0 && t.unmapped.size() == 1 && t.unmapped[0].byte == 9);
+        }
+        {
+            Bytes other = report(4, 0x01); other[3] = 0x02;
+            check("kd100: another header is not a key report", !kd::decode(other).is_key_report);
+            check("kd100: a short report is not a key report",
+                  !kd::decode(Bytes{0xf7, 0xe0, 0x01, 0x01, 0x01}).is_key_report);
+            check("kd100: an empty read is not a key report", !kd::decode(Bytes{}).is_key_report);
+            const Bytes cw{0xf9, 0xf1, 0x01, 0x01, 0x0f, 0x01, 0, 0, 0, 0, 0, 0};
+            const Bytes ccw{0xf9, 0xf1, 0x01, 0x01, 0x0f, 0xff, 0, 0, 0, 0, 0, 0};
+            check("kd100: s003 dial report 01 is +1",
+                  kd::decode(cw).is_dial_report && !kd::decode(cw).is_key_report && kd::decode(cw).dial == 1);
+            check("kd100: s003 dial report ff is -1", kd::decode(ccw).is_dial_report && kd::decode(ccw).dial == -1);
+            Bytes fast = cw; fast[5] = 0xfd;
+            check("kd100: dial step is signed (fd = -3)", kd::decode(fast).dial == -3);
+            Bytes zero = cw; zero[5] = 0;
+            check("kd100: a zero dial step is not a dial report", !kd::decode(zero).is_dial_report);
+        }
+
+        // diff: press, chord change, release.
+        {
+            const kd::Held k1 = kd::Held{1} << 1, k9 = kd::Held{1} << 9;
+            auto c = kd::diff(0, k1);
+            check("kd100: diff press", c.size() == 1 && c[0].control == 1 && c[0].down);
+            c = kd::diff(k1, k1 | k9);
+            check("kd100: diff adds only the new key", c.size() == 1 && c[0].control == 9 && c[0].down);
+            c = kd::diff(k1 | k9, 0);
+            check("kd100: diff release-all lists both, in id order",
+                  c.size() == 2 && c[0].control == 1 && !c[0].down && c[1].control == 9 && !c[1].down);
+            check("kd100: diff of equal sets is empty", kd::diff(k1, k1).empty());
+        }
+        check("kd100: names", kd::control_name(0) == "dial button" && kd::control_name(7) == "key 7");
+        check("kd100: hex", kd::hex(Bytes{0xf7, 0x00, 0x0a}) == "f7 00 0a", kd::hex(Bytes{0xf7, 0x00, 0x0a}));
+
+        // Dial (evdev).
+        check("kd100: dial REL_WHEEL +1 turns +1",
+              kd::dial_event(EV_REL, REL_WHEEL, 1).kind == kd::DialKind::Turn && kd::dial_event(EV_REL, REL_WHEEL, 1).step == 1);
+        check("kd100: dial REL_WHEEL -1 turns -1", kd::dial_event(EV_REL, REL_WHEEL, -1).step == -1);
+        check("kd100: dial HI_RES and SYN are dropped",
+              kd::dial_event(EV_REL, REL_WHEEL_HI_RES, 120).kind == kd::DialKind::Ignore &&
+              kd::dial_event(EV_SYN, SYN_REPORT, 0).kind == kd::DialKind::Ignore);
+        check("kd100: dial BTN_0 is 'other' (logged)", kd::dial_event(EV_KEY, BTN_0, 1).kind == kd::DialKind::Other);
+
+        // Discovery: uevent parsing and a fake sysfs.
+        const std::string kd_uevent =
+            "DRIVER=uclogic\nHID_ID=0003:0000256C:0000006D\nHID_NAME=HUION Huion Tablet_KD100\nHID_PHYS=usb-x/input0\n";
+        const std::string gt_uevent =
+            "DRIVER=uclogic\nHID_ID=0003:0000256C:0000006D\nHID_NAME=HUION Huion Tablet_GT2401\n";
+        check("kd100: uevent value", kd::uevent_value(kd_uevent, "HID_NAME") == "HUION Huion Tablet_KD100");
+        check("kd100: uevent missing key is empty", kd::uevent_value(kd_uevent, "HID_UNIQ").empty());
+        {
+            const auto id = kd::parse_hid_id("0003:0000256C:0000006D");
+            check("kd100: HID_ID parses", id && id->vendor == 0x256c && id->product == 0x006d);
+            check("kd100: bad HID_ID refused", !kd::parse_hid_id("0003:zz:6D") && !kd::parse_hid_id("256c"));
+        }
+        check("kd100: the KD100 is recognised", kd::is_kd100_hid(kd_uevent));
+        check("kd100: the GT2401 (same USB id) is not", !kd::is_kd100_hid(gt_uevent));
+        check("kd100: another vendor named KD100 is not",
+              !kd::is_kd100_hid("HID_ID=0003:0000046D:0000006D\nHID_NAME=KD100\n"));
+        check("kd100: Dial name", kd::is_kd100_dial_name("HUION Huion Tablet_KD100 Dial\n"));
+        check("kd100: Pad is not the Dial", !kd::is_kd100_dial_name("HUION Huion Tablet_KD100 Pad"));
+        {
+            namespace fs = std::filesystem;
+            const fs::path root = fs::temp_directory_path() / "huipad_selftest_sysfs";
+            fs::remove_all(root);
+            const auto put = [](const fs::path& f, const std::string& text) {
+                fs::create_directories(f.parent_path());
+                std::ofstream(f) << text;
+            };
+            put(root / "class/hidraw/hidraw2/device/uevent", gt_uevent);
+            put(root / "class/hidraw/hidraw7/device/uevent", kd_uevent);
+            put(root / "class/hidraw/hidraw6/device/uevent", kd_uevent);
+            put(root / "class/input/event15/device/name", "HUION Huion Tablet_KD100 Pen\n");
+            put(root / "class/input/event18/device/name", "HUION Huion Tablet_KD100 Dial\n");
+            put(root / "class/input/event3/device/name", "Apple Internal Keyboard\n");
+            put(root / "class/input/event16/device/name", "HUION Huion Tablet_KD100 Pad\n");
+            put(root / "class/input/event20/device/name", "HUION Huion Tablet_GT2401 Dial\n");
+            const auto n = kd::find(root.string(), "/dev");
+            check("kd100: discovery finds both KD100 hidraw nodes, in order, not the GT2401",
+                  n.hidraw == std::vector<std::string>{"/dev/hidraw6", "/dev/hidraw7"},
+                  std::to_string(n.hidraw.size()));
+            check("kd100: discovery finds the Dial by name, not the GT2401's",
+                  n.dial && *n.dial == "/dev/input/event18", n.dial.value_or("(none)"));
+            check("kd100: discovery finds the Pad (to grab)", n.pad && *n.pad == "/dev/input/event16", n.pad.value_or("(none)"));
+            check("kd100: other KD100 evdev nodes are listed for the log", n.other_inputs.size() == 1);
+            const auto none = kd::find((root / "nope").string(), "/dev");
+            check("kd100: no sysfs -> nothing, no throw", none.hidraw.empty() && !none.dial);
+            fs::remove_all(root);
+        }
+    }
+
+    // ── Keymap -- System + per-app layering, chords, JSON (s003) ──────────────
+    {
+        std::cout << "\n-- keymap --\n";
+        namespace km = model::keymap;
+        {
+            auto c = km::parse_chord("ctrl+shift+z");
+            check("keymap: chord parses in order",
+                  c && *c == std::vector<int>{KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_Z});
+            check("keymap: chord is case- and space-insensitive",
+                  km::parse_chord(" Ctrl + Z ") == km::parse_chord("ctrl+z"));
+            check("keymap: brackets, F-keys, media keys",
+                  km::key_code("]") == KEY_RIGHTBRACE && km::key_code("bracketleft") == KEY_LEFTBRACE &&
+                  km::key_code("F12") == KEY_F12 && km::key_code("volumeup") == KEY_VOLUMEUP);
+            std::string bad;
+            check("keymap: an unknown key is named", !km::parse_chord("ctlr+z", &bad) && bad == "ctlr", bad);
+            check("keymap: an empty part is refused", !km::parse_chord("ctrl+") && !km::parse_chord(""));
+            check("keymap: f25 / f0 are not keys", km::key_code("f25") == 0 && km::key_code("f0") == 0);
+            check("keymap: a repeated key is pressed once", km::parse_chord("z+z")->size() == 1);
+            const auto all = km::all_key_codes();
+            check("keymap: uinput advertises every default chord's keys", [&] {
+                for (const auto& p : km::defaults().profiles)
+                    for (const auto& [k, a] : p.bindings)
+                        for (int code : a.codes)
+                            if (std::find(all.begin(), all.end(), code) == all.end()) return false;
+                return true;
+            }());
+        }
+        check("keymap: control keys",
+              km::control_key(0) == "dial-button" && km::control_key(17) == "key17" &&
+              km::is_control_key("key17") && km::is_control_key("dial-cw") && km::is_control_key("key18") &&
+              !km::is_control_key("key0") && !km::is_control_key("key") && !km::is_control_key("key07") &&
+              !km::is_control_key("knob"));
+
+        const std::string text = R"({
+          "version": 1,
+          "profiles": [
+            { "name": "System",
+              "bindings": { "key3": {"keys": "volumeup"}, "dial-cw": {"wheel": -1}, "key9": {"command": "true"} } },
+            { "name": "Krita", "apps": ["org.kde.krita", "krita"],
+              "bindings": { "key3": {"keys": "b"}, "dial-cw": {"keys": "]"} } },
+            { "name": "Klimt", "apps": ["Klimt"], "bindings": {} }
+          ] })";
+        std::string err;
+        const auto m = km::parse(text, err);
+        check("keymap: parses", m.has_value(), err);
+        if (m) {
+            const auto name = [](const km::Action* a) { return a ? a->keys + "/" + std::to_string(a->wheel) + "/" + a->command : std::string("none"); };
+            check("keymap: app profile overrides the System binding",
+                  m->resolve("key3", "org.kde.krita") && m->resolve("key3", "org.kde.krita")->keys == "b",
+                  name(m->resolve("key3", "org.kde.krita")));
+            check("keymap: app ids match case-insensitively", m->resolve("key3", "KRITA")->keys == "b");
+            check("keymap: an app profile falls through to System for what it doesn't bind",
+                  m->resolve("key9", "krita") && m->resolve("key9", "krita")->command == "true");
+            check("keymap: another app gets System",
+                  m->resolve("key3", "org.gnome.Nautilus")->keys == "volumeup" &&
+                  m->resolve("dial-cw", "org.gnome.Nautilus")->wheel == -1);
+            check("keymap: no app known -> System", m->resolve("key3", "")->keys == "volumeup");
+            check("keymap: an empty app profile is all System", m->resolve("key3", "klimt")->keys == "volumeup");
+            check("keymap: an unbound control does nothing", m->resolve("key12", "krita") == nullptr);
+            check("keymap: several candidate ids -- the first that a profile lists wins",
+                  m->profile_for("org.gnome.Ptyxis\nkrita")->name == "Krita" &&
+                  m->profile_for("klimt\nkrita")->name == "Klimt" &&
+                  m->profile_for("\n  \nfoo\n")->name == "System" &&
+                  m->resolve("key3", "Krita-bin\norg.kde.krita\n")->keys == "b");
+            check("keymap: profile_for picks the app's profile",
+                  m->profile_for("krita")->name == "Krita" && m->profile_for("gedit")->name == "System");
+            std::string err2;
+            const auto again = km::parse(km::serialize(*m), err2);
+            check("keymap: serialize -> parse round-trips",
+                  again && km::serialize(*again) == km::serialize(*m), err2);
+        }
+        {
+            std::string e;
+            check("keymap: no System profile -> resolve still safe",
+                  km::parse(R"({"profiles":[{"name":"K","apps":["k"]}]})", e)->resolve("key1", "x") == nullptr);
+        }
+        const auto refused = [&](const char* json, const char* want) {
+            std::string e;
+            const bool r = !km::parse(json, e) && e.find(want) != std::string::npos;
+            check(std::string("keymap: refused -- ") + want, r, e);
+        };
+        refused("{nope", "not valid JSON");
+        refused(R"({"profiles":{}})", "expected");
+        refused(R"({"version":2,"profiles":[]})", "unsupported version");
+        refused(R"({"profiles":[{"apps":[]}]})", "needs a \"name\"");
+        refused(R"({"profiles":[{"name":"A"},{"name":"B"}]})", "only one profile may have no apps");
+        refused(R"({"profiles":[{"name":"S","bindings":{"knob":{"keys":"a"}}}]})", "unknown control");
+        refused(R"({"profiles":[{"name":"S","bindings":{"key1":{"keys":"ctlr+z"}}}]})", "unknown key 'ctlr'");
+        refused(R"({"profiles":[{"name":"S","bindings":{"key1":{"keys":"a","wheel":1}}}]})", "exactly one of");
+        refused(R"({"profiles":[{"name":"S","bindings":{"key1":{"wheel":0}}}]})", "non-zero");
+        refused(R"({"profiles":[{"name":"S","bindings":{"key1":{"command":"  "}}}]})", "non-empty");
+        {
+            std::string e;
+            check("keymap: // comments are allowed in the file",
+                  km::parse("{ // hand-edited\n \"profiles\": [] }", e).has_value(), e);
+            const auto d = km::defaults();
+            const auto dd = km::parse(km::serialize(d), e);
+            check("keymap: defaults round-trip", dd && km::serialize(*dd) == km::serialize(d), e);
+            check("keymap: defaults -- Krita dial is brush size, elsewhere it scrolls",
+                  d.resolve("dial-cw", "krita")->keys == "]" && d.resolve("dial-ccw", "krita")->keys == "[" &&
+                  d.resolve("dial-cw", "firefox")->kind == km::Action::Kind::Wheel);
+            check("keymap: defaults -- System screenshots everywhere, apps keep their own keys",
+                  d.resolve("key1", "org.gnome.Nautilus")->keys == "print" &&
+                  d.resolve("key1", "krita")->keys == "ctrl+z" &&
+                  d.resolve("key17", "krita")->keys == "volumeup");
+            check("keymap: defaults -- every System key is bound", [&] {
+                for (int k = 1; k <= 18; ++k) if (!d.resolve(km::control_key(k), "")) return false;
+                return true;
+            }());
+            check("keymap: defaults -- Klimt has Photoshop keys and brush-size dial",
+                  d.profile_for("io.github.scott8420.Klimt")->name == "Klimt" &&
+                  d.resolve("key11", "klimt")->keys == "ctrl+-" && d.resolve("dial-cw", "klimt")->keys == "]");
+        }
     }
 
     std::cout << "-----------------------------------------------\n";

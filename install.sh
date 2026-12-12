@@ -5,6 +5,9 @@
 # (Fowler's shape.)
 #
 #   ~/.local/lib/huipad/huipad   the binary
+#   ~/.local/lib/huipad/huipadd  the keypad daemon, run by the systemd user
+#                                service ~/.config/systemd/user/huipadd.service
+#                                (logs: journalctl --user -u huipadd -f)
 #   ~/.local/bin/huipad         a link to it, for the command line
 #   ~/.local/share/...         desktop entry, D-Bus service, icons (install-desktop.sh)
 #   ~/.local/share/gnome-shell/extensions/huipad-tile@...   the tile (install-extension.sh)
@@ -22,13 +25,19 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 LIB="$HOME/.local/lib/huipad"
 BIN="$HOME/.local/bin"
 
+UNIT="$HOME/.config/systemd/user/huipadd.service"
+
 if [ "${1:-}" = "--uninstall" ]; then
+    systemctl --user disable --now huipadd.service 2>/dev/null || true
+    rm -f "$UNIT"
+    systemctl --user daemon-reload || true
     ./install-extension.sh --uninstall
     ./install-desktop.sh --uninstall
     rm -f "$BIN/huipad"
     rm -rf "$LIB"
     echo ""
-    echo "Huipad uninstalled. Kept: ~/.local/share/huipad (recents)."
+    echo "Huipad uninstalled. Kept: ~/.local/share/huipad (recents), ~/.config/huipad (keymap)."
+    echo "The udev rule stays until: sudo ./install-udev.sh --uninstall"
     exit 0
 fi
 
@@ -41,6 +50,15 @@ mkdir -p "$LIB" "$BIN"
 install -m 755 build/huipad "$LIB/.huipad.new" && mv -f "$LIB/.huipad.new" "$LIB/huipad"
 ln -sfn "$LIB/huipad" "$BIN/huipad"
 echo "Installed: $LIB/huipad, linked from $BIN/huipad"
+[ -f build/huipadd ] || { echo "Missing build/huipadd after the build." >&2; exit 1; }
+install -m 755 build/huipadd "$LIB/.huipadd.new" && mv -f "$LIB/.huipadd.new" "$LIB/huipadd"
+mkdir -p "$(dirname "$UNIT")"
+sed "s|@EXEC@|$LIB/huipadd|" data/huipadd.service.in > "$UNIT"
+systemctl --user daemon-reload
+systemctl --user enable huipadd.service
+systemctl --user restart huipadd.service   # picks up the new binary
+echo "Daemon: $LIB/huipadd, running as huipadd.service (journalctl --user -u huipadd -f)"
+[ -w /dev/uinput ] || echo "Note: /dev/uinput isn't writable yet -- sudo ./install-udev.sh, then log out and in."
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "Note: $BIN is not on your PATH -- the tile and app grid don't need it." ;; esac
 echo ""
 

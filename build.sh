@@ -5,5 +5,5 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 cmake -B build
 cmake --build build -- -j"$(nproc)"
 echo ""
-echo "Built: ./build/huipad  and  ./build/huipad_selftest"
+echo "Built: ./build/huipad  ./build/huipadd  ./build/huipad_selftest"
 echo "Smoke: ./build/huipad_selftest"

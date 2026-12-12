@@ -13,6 +13,14 @@
 // depends on Huipad having focus. Then the shell raises Huipad's window: a
 // window raised from the shell isn't held back by focus-stealing prevention.
 //
+// FOCUS (s004, M3): the same extension also tells huipadd which app has focus,
+// so the keypad's app profiles switch by themselves. Wayland gives normal
+// programs no way to see the focused window; the shell can. On every focus
+// change it writes the window's app ids (lib.js focusText: desktop id, Flatpak
+// id, GTK id, window class -- one per line) to $XDG_RUNTIME_DIR/huipad/focus,
+// which huipadd watches. Disabled (or logged out) -> the file is emptied and
+// huipadd falls back to the System profile.
+//
 // RENAMING for a seeded app: APP_ID, OBJECT_PATH, APP_NAME, ACTION, ICON and the
 // labels below; the folder + metadata.json uuid; the css class prefix.
 
@@ -27,7 +35,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {sendRequest} from './lib.js';
+import {sendRequest, focusText} from './lib.js';
 
 const APP_ID = 'io.github.scott8420.Huipad';
 const OBJECT_PATH = '/io/github/scott8420/Huipad';
@@ -242,6 +250,75 @@ class HuipadTileToggle extends QuickSettings.QuickMenuToggle {
     }
 });
 
+// ── Focus -> huipadd ─────────────────────────────────────────────────────────
+class FocusWatcher {
+    constructor() {
+        this._dir = Gio.File.new_for_path(
+            GLib.build_filenamev([GLib.get_user_runtime_dir(), 'huipad']));
+        this._file = this._dir.get_child('focus');
+        this._last = null;
+        this._ids = [];
+    }
+
+    start() {
+        const tracker = Shell.WindowTracker.get_default();
+        // focus-window: a different window. focus-app: the tracker matched the
+        // window to its app a moment after it got focus (new windows).
+        this._ids.push([global.display,
+            global.display.connect('notify::focus-window', () => this._update())]);
+        this._ids.push([tracker, tracker.connect('notify::focus-app', () => this._update())]);
+        this._update();
+    }
+
+    stop() {
+        for (const [obj, id] of this._ids)
+            obj.disconnect(id);
+        this._ids = [];
+        this._write('');   // nobody tracks focus now: huipadd uses System
+    }
+
+    _update() {
+        const w = global.display.focus_window;
+        let text = '';
+        if (w) {
+            const app = Shell.WindowTracker.get_default().get_window_app(w);
+            text = focusText({
+                desktop: app ? app.get_id() : null,
+                sandboxed: w.get_sandboxed_app_id?.() ?? null,
+                gtk: w.get_gtk_application_id?.() ?? null,
+                wmClass: w.get_wm_class?.() ?? null,
+                wmInstance: w.get_wm_class_instance?.() ?? null,
+            });
+        }
+        this._write(text);
+    }
+
+    _write(text) {
+        if (text === this._last)
+            return;
+        this._last = text;
+        try {
+            this._dir.make_directory_with_parents(null);
+        } catch (e) {
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS)) {
+                console.log(`huipad-tile: focus dir: ${e.message}`);
+                return;
+            }
+        }
+        // Written beside and renamed over (REPLACE_DESTINATION): huipadd never
+        // reads half a file, and sees the rename (inotify IN_MOVED_TO).
+        const bytes = new GLib.Bytes(new TextEncoder().encode(text));
+        this._file.replace_contents_bytes_async(bytes, null, false,
+            Gio.FileCreateFlags.REPLACE_DESTINATION, null, (file, res) => {
+                try {
+                    file.replace_contents_finish(res);
+                } catch (e) {
+                    console.log(`huipad-tile: focus write: ${e.message}`);
+                }
+            });
+    }
+}
+
 const HuipadTileIndicator = GObject.registerClass(
 class HuipadTileIndicator extends QuickSettings.SystemIndicator {
     constructor(extension) {
@@ -259,9 +336,13 @@ export default class HuipadTileExtension extends Extension {
     enable() {
         this._indicator = new HuipadTileIndicator(this);
         Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+        this._focus = new FocusWatcher();
+        this._focus.start();
     }
 
     disable() {
+        this._focus?.stop();
+        this._focus = null;
         this._indicator?.destroy();
         this._indicator = null;
     }

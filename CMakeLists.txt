@@ -36,6 +36,12 @@ add_library(huipad_model STATIC
     # which commands need a document, the demo's text read + write.
     # docs/document-lifecycle.md.
     src/model/Document.cpp
+    # The KD100 (s002): report decoder, bit -> control table, sysfs discovery,
+    # Dial evdev meaning. The only device-specific file. docs/kd100-protocol.md.
+    src/model/Kd100.cpp
+    # Context-sensitive keymap (s003): a System profile + per-app profiles that
+    # override it; chords -> evdev codes; the JSON the app writes. Uses json.hpp.
+    src/model/Keymap.cpp
 )
 target_include_directories(huipad_model PUBLIC include)
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
@@ -45,6 +51,13 @@ target_include_directories(huipad_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/thir
 # ── Headless selftest -- exercises the core with no display ────────────────────
 add_executable(huipad_selftest src/selftest.cpp)
 target_link_libraries(huipad_selftest PRIVATE huipad_model)
+
+# ── huipadd -- the keypad daemon (s002, M1: read) ─────────────────────────────
+# GTK-free by design: links huipad_model + spdlog only, so it runs with the app
+# closed and never pulls a display. Log.cpp is plain spdlog and is shared.
+add_executable(huipadd src/daemon/main.cpp src/Log.cpp)
+target_include_directories(huipadd PRIVATE include)
+target_link_libraries(huipadd PRIVATE huipad_model spdlog::spdlog)
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────
 # glib-compile-resources embeds resources/huipad.gresource.xml into a C source;

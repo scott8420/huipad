@@ -19,8 +19,11 @@ directly.
   per key, profiles, writes the keymap JSON the daemon reloads.
 - **Quick Settings tile** -- switch profiles without opening the app.
 
-Status: s001 is the base -- the Cairn starter renamed, building green. The
-daemon and the keypad page come next. See `../docs/HANDOFF.md`.
+Status: s003 -- `huipadd` reads every key and the dial and acts on them
+(keystrokes, scroll, commands) from `~/.config/huipad/keymap.json`: a System
+profile for everywhere, plus app profiles (Krita and Klimt to start) that override it.
+The Shell extension tells it which app has focus, so profiles switch by
+themselves (s004). See `../docs/HANDOFF.md`.
 
 ## Build & run
 
@@ -30,6 +33,16 @@ daemon and the keypad page come next. See `../docs/HANDOFF.md`.
 ./build/huipad
 ./install.sh              # under ~/.local, no root
 ./install.sh --uninstall
+```
+
+The keypad (once, so huipadd runs as you):
+
+```
+sudo ./install-udev.sh    # udev rule: KD100 hidraw + evdev, /dev/uinput; then log out/in
+./install.sh              # also installs + starts huipadd.service
+journalctl --user -u huipadd -f
+./build/huipadd --list    # nodes and files it uses
+./build/huipadd --dry-run --app krita   # log what each key would do, send nothing
 ```
 
 Deps (Fedora): `gtkmm4.0-devel spdlog-devel cmake gcc-c++`.
