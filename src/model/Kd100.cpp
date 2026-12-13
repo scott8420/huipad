@@ -97,10 +97,18 @@ std::optional<HidId> parse_hid_id(std::string_view s) {
     return HidId{static_cast<std::uint16_t>(v), static_cast<std::uint16_t>(p)};
 }
 
+bool is_unnamed_kd100_hid(std::string_view uevent) {
+    const auto id = parse_hid_id(uevent_value(uevent, "HID_ID"));
+    if (!id || id->vendor != kVendor || id->product != kProduct) return false;
+    const std::string name = uevent_value(uevent, "HID_NAME");
+    // The kernel's name for a device without a product string: "HID 256c:006d".
+    return name.empty() || name == "HID 256c:006d" || name == "HID 256C:006D";
+}
+
 bool is_kd100_hid(std::string_view uevent) {
     const auto id = parse_hid_id(uevent_value(uevent, "HID_ID"));
     if (!id || id->vendor != kVendor || id->product != kProduct) return false;
-    return uevent_value(uevent, "HID_NAME").find(kNameTag) != std::string::npos;
+    return uevent_value(uevent, "HID_NAME").find(kNameTag) != std::string::npos || is_unnamed_kd100_hid(uevent);
 }
 
 namespace {
@@ -143,8 +151,14 @@ Nodes find(const std::string& sysfs, const std::string& dev) {
     namespace fs = std::filesystem;
     Nodes n;
     for (const auto& p : sorted_entries(fs::path(sysfs) / "class" / "hidraw", "hidraw")) {
-        if (is_kd100_hid(slurp(p / "device" / "uevent")))
-            n.hidraw.push_back((fs::path(dev) / p.filename()).string());
+        const std::string ev = slurp(p / "device" / "uevent");
+        if (!is_kd100_hid(ev)) continue;
+        n.hidraw.push_back((fs::path(dev) / p.filename()).string());
+        if (is_unnamed_kd100_hid(ev)) n.unnamed = true;
+        // The evdev nodes of the same HID device: device/input/inputN/eventM.
+        for (const auto& in : sorted_entries(p / "device" / "input", "input"))
+            for (const auto& e : sorted_entries(in, "event"))
+                n.grab.push_back((fs::path(dev) / "input" / e.filename()).string());
     }
     for (const auto& p : sorted_entries(fs::path(sysfs) / "class" / "input", "event")) {
         std::string name = slurp(p / "device" / "name");

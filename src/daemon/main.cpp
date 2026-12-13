@@ -15,6 +15,7 @@
 //   huipadd --list          print what discovery finds, then exit
 //   huipadd --dry-run       decide and log actions, send nothing, grab nothing
 //   huipadd --app ID        act as if app ID had focus (overrides the focus file)
+//   huipadd --listen        grab and log, send nothing (s008: for probe runs)
 //   --sysfs DIR --dev DIR   look somewhere other than /sys and /dev (testing)
 //
 // Files:
@@ -25,6 +26,13 @@
 //                                         best first; written by the Huipad
 //                                         Shell extension on every focus change
 //                                         -- or by hand to test
+//   $XDG_RUNTIME_DIR/huipad/hint          written when a key switches profile
+//                                         by hand (s007): the profile's name,
+//                                         then a counter; the extension shows
+//                                         it on screen
+//   $XDG_RUNTIME_DIR/huipad/active        the profile in charge now, then
+//                                         "pinned" or "auto" (s007); the app
+//                                         marks it and follows a hand switch
 //
 // Unplug and replug is handled: a vanished node closes everything and the
 // daemon goes back to looking every 2 s.
@@ -69,9 +77,16 @@ void on_signal(int) { g_stop = 1; }
 struct Options {
     std::string sysfs = "/sys", dev = "/dev";
     bool verbose = false, list_only = false, dry_run = false;
+    bool listen = false;   // --listen (s008): log what each key would do, send nothing, but grab
     std::string app;   // --app: fixed context
 };
 Options g_opt;
+// s008: --listen. Scott's probe runs press every key in turn; with System's
+// bindings that means Super, workspace switches, screenshots, Ctrl+C in the
+// terminal running huipadd, screen recording... The keys are still grabbed
+// and logged, but nothing is sent. (The dongle's reports turned out to be
+// the same as the cable's, so it acts like the cable otherwise.)
+bool g_listen_only = false;
 
 std::shared_ptr<spdlog::logger> L() { return hlog::get(hlog::Area::Device); }
 
@@ -170,7 +185,49 @@ struct Context {
     km::Keymap keymap = km::defaults();
     std::string focus;   // from the focus file
 
+    std::string pinned;  // a profile switched to by hand (s007); "" = follow focus
+    unsigned hints = 0;
+
     std::string app() const { return g_opt.app.empty() ? focus : g_opt.app; }
+
+    // The profile in charge: the pinned one, else the focused app's.
+    const km::Profile* current() const {
+        if (!pinned.empty())
+            for (const auto& p : keymap.profiles) if (p.name == pinned) return &p;
+        return keymap.profile_for(app());
+    }
+    // Layered lookup in the profile in charge (an app profile falls back to System).
+    const km::Action* resolve(std::string_view control) const { return keymap.resolve_in(current(), control); }
+
+    // The profile in charge, for the app: "<name>\n<pinned|auto>\n".
+    std::string published;
+    void publish() {
+        const km::Profile* p = current();
+        const std::string text = std::string(p ? p->name : "") + "\n" + (pinned.empty() ? "auto" : "pinned") + "\n";
+        if (text == published) return;
+        published = text;
+        std::error_code ec;
+        const fs::path dir = runtime_dir();
+        fs::create_directories(dir, ec);
+        const fs::path f = dir / "active", tmp = dir / "active.tmp";
+        { std::ofstream(tmp) << text; }
+        fs::rename(tmp, f, ec);
+    }
+
+    // A "profile" action: pin / cycle / back to Auto, and tell the screen.
+    void switch_profile(const std::string& target) {
+        pinned = km::next_pin(keymap, pinned, target);
+        const km::Profile* p = current();
+        const std::string shown = pinned.empty() ? "Auto (" + std::string(p ? p->name : "none") + ")" : pinned;
+        L()->info("profile switched by hand: {}", shown);
+        publish();   // before the hint: the app reads "active" when the hint comes
+        std::error_code ec;
+        const fs::path dir = runtime_dir();
+        fs::create_directories(dir, ec);
+        const fs::path f = dir / "hint", tmp = dir / "hint.tmp";
+        { std::ofstream(tmp) << shown << "\n" << ++hints << "\n"; }
+        fs::rename(tmp, f, ec);
+    }
 
     void load_keymap() {
         const fs::path f = config_dir() / "keymap.json";
@@ -189,6 +246,8 @@ struct Context {
             std::string names;
             for (const auto& p : keymap.profiles) names += (names.empty() ? "" : ", ") + p.name;
             L()->info("keymap loaded: {} ({})", f.string(), names);
+            if (!pinned.empty() && !current()) pinned.clear();   // the pinned profile is gone
+            publish();
         } else {
             L()->error("keymap {} not loaded, keeping the previous one: {}", f.string(), err);
         }
@@ -204,7 +263,9 @@ struct Context {
         std::string shown = focus;
         for (auto& c : shown) if (c == '\n') c = ',';
         const auto* p = keymap.profile_for(app());
-        L()->info("focus: {} -> profile {}", shown.empty() ? "(none)" : shown, p ? p->name : "(none)");
+        L()->info("focus: {} -> profile {}{}", shown.empty() ? "(none)" : shown, p ? p->name : "(none)",
+                  pinned.empty() ? "" : " (but " + pinned + " is pinned by hand)");
+        publish();
     }
 };
 
@@ -227,7 +288,7 @@ void close_all(std::vector<Source>& src) {
 
 std::string open_all(std::vector<Source>& src) {
     const kd::Nodes n = kd::find(g_opt.sysfs, g_opt.dev);
-    if (n.hidraw.empty()) return "KD100 not found (no hidraw node named KD100) -- waiting";
+    if (n.hidraw.empty()) return "KD100 not found (no hidraw node 256c:006d named KD100, nor the unnamed dongle) -- waiting";
 
     std::string denied;
     auto add = [&](const std::string& path, Kind kind) {
@@ -242,11 +303,21 @@ std::string open_all(std::vector<Source>& src) {
     for (const auto& h : n.hidraw) add(h, Kind::Hid);
     if (n.dial) add(*n.dial, Kind::Dial);
     if (n.pad && !g_opt.dry_run) add(*n.pad, Kind::Pad);
+    // s008: every other evdev node of the KD100's HID devices (the dongle's
+    // have generic names): grabbed, and logged with -v, never acted on.
+    std::vector<std::string> extra;
+    for (const auto& g : n.grab)
+        if (g != n.dial.value_or("") && g != n.pad.value_or("")) extra.push_back(g);
+    if (!g_opt.dry_run) for (const auto& g : extra) add(g, Kind::Pad);
 
     std::string found;
     for (const auto& h : n.hidraw) found += h + " ";
     found += n.dial ? *n.dial + " (dial)" : "(no Dial evdev node)";
     if (n.pad) found += " " + *n.pad + " (pad)";
+    for (const auto& g : extra) found += " " + g;
+    if (n.unnamed) found += " [wireless dongle: no product name, matched by id 256c:006d]";
+    g_listen_only = g_opt.listen;
+    if (g_listen_only) L()->warn("--listen: keys and the dial are logged, nothing is sent");
 
     if (!denied.empty()) {
         close_all(src);
@@ -281,27 +352,33 @@ public:
             }
             return;
         }
-        const km::Action* a = ctx_.keymap.resolve(key, ctx_.app());
+        const km::Action* a = ctx_.resolve(key);
         if (!a) { L()->info("{} -> (unbound){}", key, app_note()); return; }
         L()->info("{} -> {}{}", key, describe(*a), app_note());
+        if (g_listen_only) return;   // the dongle: log only (s008)
+        if (a->kind == km::Action::Kind::Profile) { ctx_.switch_profile(a->profile); return; }
         if (g_opt.dry_run) return;
         switch (a->kind) {
             case km::Action::Kind::Keys:    out_.keys(a->codes, true); held_[id] = a->codes; break;
             case km::Action::Kind::Wheel:   out_.wheel(a->wheel); break;
             case km::Action::Kind::Command: run_command(a->command); break;
+            case km::Action::Kind::Profile: break;
         }
     }
 
     void dial(int step) {
         const std::string_view key = step > 0 ? km::kDialCw : km::kDialCcw;
-        const km::Action* a = ctx_.keymap.resolve(key, ctx_.app());
+        const km::Action* a = ctx_.resolve(key);
         if (!a) { L()->info("{} -> (unbound){}", key, app_note()); return; }
         L()->info("{} -> {}{}", key, describe(*a), app_note());
+        if (g_listen_only) return;   // the dongle: log only (s008)
+        if (a->kind == km::Action::Kind::Profile) { ctx_.switch_profile(a->profile); return; }
         if (g_opt.dry_run) return;
         switch (a->kind) {
             case km::Action::Kind::Keys:    out_.keys(a->codes, true); out_.keys(a->codes, false); break;
             case km::Action::Kind::Wheel:   out_.wheel(a->wheel); break;
             case km::Action::Kind::Command: run_command(a->command); break;
+            case km::Action::Kind::Profile: break;
         }
     }
 
@@ -316,12 +393,13 @@ private:
             case km::Action::Kind::Keys:    return "keys " + a.keys;
             case km::Action::Kind::Wheel:   return "wheel " + std::to_string(a.wheel);
             case km::Action::Kind::Command: return "command `" + a.command + "`";
+            case km::Action::Kind::Profile: return "profile " + a.profile;
         }
         return "?";
     }
     std::string app_note() const {
-        const auto* p = ctx_.keymap.profile_for(ctx_.app());
-        return std::string(" [") + (p ? p->name : "no profile") + "]";
+        const auto* p = ctx_.current();
+        return std::string(" [") + (p ? p->name : "no profile") + (ctx_.pinned.empty() ? "" : ", pinned") + "]";
     }
     Context& ctx_;
     Output& out_;
@@ -433,6 +511,7 @@ void usage() {
                  "  --list      print the KD100 nodes and files, then exit\n"
                  "  --dry-run   log what each key would do; send nothing, grab nothing\n"
                  "  --app ID    act as if app ID had focus (e.g. --app krita)\n"
+                 "  --listen    grab the keypad and log every key, send nothing (probe runs)\n"
                  "  --sysfs DIR, --dev DIR   look elsewhere than /sys, /dev (testing)\n";
 }
 
@@ -444,6 +523,7 @@ int main(int argc, char** argv) {
         if (a == "-v" || a == "--verbose") g_opt.verbose = true;
         else if (a == "--list") g_opt.list_only = true;
         else if (a == "--dry-run") g_opt.dry_run = true;
+        else if (a == "--listen") g_opt.listen = true;
         else if (a == "--app" && i + 1 < argc) g_opt.app = argv[++i];
         else if (a == "--sysfs" && i + 1 < argc) g_opt.sysfs = argv[++i];
         else if (a == "--dev" && i + 1 < argc) g_opt.dev = argv[++i];

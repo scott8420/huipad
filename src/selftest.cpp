@@ -2,31 +2,30 @@
 //
 // A seed is only trustworthy if its paradigms are EXERCISED, not just described
 // (CANON: "a claim in the doc isn't a fact until a consumer exercises it"). This
-// runs the GTK-free core with no display, so a future you can trust the pump and
-// the mapping before wiring any widget on top:
-//   * Recents  -- move-to-front + trim + the JSON round-trip with stale-prune;
-//   * TextMap  -- forward(selection) -> inverse(map_range) round-trips byte-exact
-//                 across single-line / multi-line / cross-paragraph / UTF-8, and
-//                 chrome lines are never landed on.
+// runs the GTK-free core with no display:
+//   * Undo     -- the journal (on the Stones fixture): one door, two pictures,
+//                 gestures, merging;
+//   * Shortcuts, the look (tints in look.css);
+//   * KD100    -- the report decoder, the table, discovery;
+//   * Keymap   -- profiles, chords, JSON; the keypad page's store + verb gate.
 //
 //   cmake --build build --target huipad_selftest && ./build/huipad_selftest
 
-#include "model/Document.hpp"
-#include "model/Drawers.hpp"
 #include "model/Kd100.hpp"
 #include "model/Keymap.hpp"
-#include "model/Recents.hpp"
+#include "model/KeymapStore.hpp"
+#include "model/Look.hpp"
+#include "model/WindowState.hpp"
 #include "model/Shortcuts.hpp"
 #include "model/Stones.hpp"
 #include "model/Undo.hpp"
-#include "model/TextMap.hpp"
-#include "model/TileText.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <linux/input-event-codes.h>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -42,49 +41,10 @@ void check(const std::string& name, bool ok, const std::string& detail = "") {
     std::cout << "\n";
 }
 
-// The FORWARD mapping, mirroring what a viewer's selection() would do: a
-// (al,ac)-(cl,cc) mark -> V byte endpoints -> codepoint range + quote. Returns
-// the byte endpoints too, so the round-trip through map_range can be exact.
-struct Fwd { int cp_start, cp_end, bstart, bend; std::string quote, V; };
-Fwd forward(const std::vector<model::FlatLine>& flat, int al, int ac, int cl, int cc) {
-    std::vector<int> off;
-    std::string V = model::visible_text(flat, off);
-    int bstart = off[static_cast<std::size_t>(al)] +
-                 std::min(ac, static_cast<int>(flat[static_cast<std::size_t>(al)].text.size()));
-    int bend   = off[static_cast<std::size_t>(cl)] +
-                 std::min(cc, static_cast<int>(flat[static_cast<std::size_t>(cl)].text.size()));
-    std::string quote = V.substr(static_cast<std::size_t>(bstart),
-                                 static_cast<std::size_t>(bend - bstart));
-    int cps = model::utf8_length(V.substr(0, static_cast<std::size_t>(bstart)));
-    int cpe = cps + model::utf8_length(quote);
-    return {cps, cpe, bstart, bend, quote, V};
-}
-
-// Assert map_range inverts forward(): endpoints mapped back through byte_off
-// reproduce the forward byte endpoints and reconstruct the same quote.
-void roundtrip(const std::vector<model::FlatLine>& flat,
-               int al, int ac, int cl, int cc, const std::string& what) {
-    Fwd f = forward(flat, al, ac, cl, cc);
-    std::vector<int> off;
-    (void)model::visible_text(flat, off);
-    model::LineCol s, e;
-    const bool ok = model::map_range(flat, f.cp_start, f.cp_end, s, e);
-    check("textmap: " + what + " maps", ok);
-    if (!ok) return;
-    const int rb0 = off[static_cast<std::size_t>(s.line)] + s.col;
-    const int rb1 = off[static_cast<std::size_t>(e.line)] + e.col;
-    check("textmap: " + what + " round-trips byte-exact",
-          rb0 == f.bstart && rb1 == f.bend,
-          std::to_string(rb0) + "," + std::to_string(rb1) +
-          " vs " + std::to_string(f.bstart) + "," + std::to_string(f.bend));
-    check("textmap: " + what + " reconstructs quote",
-          f.V.substr(static_cast<std::size_t>(rb0),
-                     static_cast<std::size_t>(rb1 - rb0)) == f.quote);
-}
 }  // namespace
 
 int main() {
-    std::cout << "huipad_selftest -- recents pump + textmap mapping + kd100 decoder\n";
+    std::cout << "huipad_selftest -- undo journal, shortcuts, kd100 decoder, keymap, keypad page\n";
 
     // ── Undo -- the one door, two pictures, gestures, merging (s046) ──────────
     {
@@ -275,162 +235,6 @@ int main() {
         }
     }
 
-    // ── Drawers: at most one open, the scrim iff one is open ─────────────────
-    {
-        std::cout << "[drawers]\n";
-        using Side = model::Drawers::Side;
-        model::Drawers d;
-        check("drawers: start closed, no scrim", d.open() == Side::None && !d.scrim());
-        check("drawers: close when closed changes nothing", !d.close());
-        check("drawers: toggle left opens it", d.toggle(Side::Left) && d.is_open(Side::Left) && d.scrim());
-        check("drawers: toggle right closes left, opens right",
-              d.toggle(Side::Right) && d.is_open(Side::Right) && !d.is_open(Side::Left));
-        check("drawers: show the open one changes nothing", !d.show(Side::Right));
-        check("drawers: toggle the open one closes it", d.toggle(Side::Right) && !d.scrim());
-        d.show(Side::Left);
-        check("drawers: close closes whichever is open", d.close() && d.open() == Side::None);
-        check("drawers: None is never 'open'", !d.is_open(Side::None));
-        // The keys the drawers advertise are wired: both toggles in the registry.
-        int wired = 0;
-        for (const auto& r : model::shortcut_registry())
-            if (r.action == "win.toggle-left-drawer" || r.action == "win.toggle-right-drawer") ++wired;
-        check("drawers: both toggles have a registered key", wired == 2);
-    }
-
-    std::cout << "-----------------------------------------------\n";
-
-    // -- Recents: list ops + JSON round-trip with prune -----------------------
-    {
-        std::vector<std::string> l;
-        model::recents_add(l, "/a");
-        model::recents_add(l, "/b");
-        model::recents_add(l, "/c");
-        check("recents: newest first", l.size() == 3 && l.front() == "/c");
-        model::recents_add(l, "/a");
-        check("recents: re-add moves to front (no dup)",
-              l.size() == 3 && l.front() == "/a");
-        model::recents_add(l, "/x/");
-        check("recents: trailing slash normalised",
-              std::find(l.begin(), l.end(), "/x") != l.end() &&
-              std::find(l.begin(), l.end(), "/x/") == l.end());
-        std::vector<std::string> cap;
-        for (int i = 0; i < 20; ++i)
-            model::recents_add(cap, "/p" + std::to_string(i), 8);
-        check("recents: trim to max (8)", cap.size() == 8 && cap.front() == "/p19");
-
-        const std::string base =
-            (std::filesystem::temp_directory_path() / "huipad_selftest_recents").string();
-        std::error_code ec;
-        std::filesystem::remove_all(base, ec);
-        const std::string live = base + "/live";
-        std::filesystem::create_directories(live, ec);
-        const std::string file = base + "/recent.json";
-
-        std::vector<std::string> to_save = {live, base + "/GONE"};
-        check("recents: save ok", model::save_recents(file, to_save));
-        auto loaded = model::load_recents(file);
-        check("recents: load prunes the missing path",
-              loaded.size() == 1 && loaded.front() == live);
-        check("recents: missing file -> empty",
-              model::load_recents(base + "/nope.json").empty());
-    }
-
-    // -- s002: the document-lifecycle stone ------------------------------------
-    std::cout << "\n-- document lifecycle (s002) --\n";
-    {
-        // The shared naming rule (menu, Recent page, welcome page).
-        const auto lab = model::recents_labels({"/home/s/notes.txt", "/home/s/work/notes.txt", "/home/s/plan.txt"});
-        check("recents labels: unique names stay bare", lab.size() == 3 && lab[2] == "plan.txt", lab.size() == 3 ? lab[2] : "");
-        check("recents labels: a clash gets its parent folder",
-              lab[0] == "notes.txt  (s)" && lab[1] == "notes.txt  (work)", lab[0] + " | " + lab[1]);
-        check("recents labels: trailing slash still names it",
-              model::recents_labels({"/x/Proj/"}).front() == "Proj");
-        check("recents labels: no entries, no labels", model::recents_labels({}).empty());
-
-        model::DocState d;
-        check("title: closed -> just the app", model::window_title("Huipad", d) == "Huipad");
-        d.open = true;
-        check("title: untitled", model::window_title("Huipad", d) == "Untitled \u2014 Huipad", model::window_title("Huipad", d));
-        d.path = "/home/s/notes.txt";
-        check("title: the file's stem", model::window_title("Huipad", d) == "notes \u2014 Huipad", model::window_title("Huipad", d));
-        d.dirty = true;
-        check("title: a dot while unsaved", model::window_title("Huipad", d) == "\u2022 notes \u2014 Huipad", model::window_title("Huipad", d));
-        d.path = "/home/s/.bashrc";
-        check("title: a dotfile is named, not blank", model::doc_display_name(d) == ".bashrc", model::doc_display_name(d));
-
-        check("utf8: ascii + accents + emoji", model::valid_utf8("plain caf\u00e9 \U0001F600"));
-        check("utf8: a lone continuation byte is refused", !model::valid_utf8(std::string("a\x80" "b")));
-        check("utf8: an overlong NUL is refused", !model::valid_utf8(std::string("\xC0\x80")));
-        check("utf8: a surrogate is refused", !model::valid_utf8(std::string("\xED\xA0\x80")));
-        check("utf8: a cut-off sequence is refused", !model::valid_utf8(std::string("ok\xE2\x82")));
-
-        const auto base = std::filesystem::temp_directory_path() / "huipad_selftest_doc";
-        std::error_code ec;
-        std::filesystem::remove_all(base, ec);
-        std::filesystem::create_directories(base, ec);
-        const std::string f = (base / "a.txt").string();
-        const std::string body = "line one\nl\u00EFne two\n";
-        std::string why, back;
-        check("doc io: write", model::write_text_file(f, body, why), why);
-        check("doc io: no .tmp left behind", !std::filesystem::exists(f + ".tmp"));
-        check("doc io: read round-trips byte-exact", model::read_text_file(f, back, why) && back == body, why);
-        check("doc io: overwrite replaces", model::write_text_file(f, "x", why) && model::read_text_file(f, back, why) && back == "x");
-        check("doc io: a missing file says so", !model::read_text_file((base / "nope.txt").string(), back, why) && !why.empty(), why);
-        check("doc io: a folder is refused", !model::read_text_file(base.string(), back, why), why);
-        { std::ofstream bin(base / "b.bin", std::ios::binary); bin << std::string("\xFF\xFE\x00\x01", 4); }
-        check("doc io: binary is refused, not shown", !model::read_text_file((base / "b.bin").string(), back, why), why);
-        check("doc io: an unwritable folder fails cleanly",
-              !model::write_text_file((base / "no_such_dir" / "c.txt").string(), "x", why), why);
-        std::filesystem::remove_all(base, ec);
-
-        // The commands that need a document: Close is one, and each with a key
-        // is a wired registry row, so greying it greys the key too.
-        const auto& da = model::doc_actions();
-        check("doc actions: close is a document command",
-              std::find(da.begin(), da.end(), "close") != da.end());
-        int keyed = 0;
-        for (const auto& r : model::shortcut_registry())
-            for (const auto& a : da)
-                if (r.action == "win." + a && !r.accels.empty()) ++keyed;
-        check("doc actions: save, save-as, close all have keys", keyed == 3, std::to_string(keyed));
-        bool ctrl_w = false;
-        for (const auto& r : model::shortcut_registry())
-            if (r.action == "win.close") ctrl_w = std::find(r.accels.begin(), r.accels.end(), "<Ctrl>w") != r.accels.end();
-        check("doc actions: Close is Ctrl+W", ctrl_w);
-    }
-
-    // -- TextMap: forward/inverse round-trip ----------------------------------
-    {
-        // A scene as a viewer flattens it:
-        //   0 "The Cellar"     title  (non-prose)
-        //   1 ""               gap    (non-prose)
-        //   2 "She opened the" prose, para_start   <- para 1, wrap 1
-        //   3 "old iron door." prose               <- para 1, wrap 2
-        //   4 "Caf\u00e9 dust." prose, para_start  <- para 2 (UTF-8: é)
-        std::vector<model::FlatLine> flat = {
-            {"The Cellar",     false, false},
-            {"",               false, false},
-            {"She opened the", true,  true },
-            {"old iron door.", true,  false},
-            {"Caf\xC3\xA9 dust.", true, true },
-        };
-        roundtrip(flat, 2, 0, 2, 14, "single line");
-        roundtrip(flat, 2, 4, 3, 8,  "multi-line (soft wrap)");
-        roundtrip(flat, 2, 0, 4, 10, "cross-paragraph");
-        roundtrip(flat, 4, 0, 4, 6,  "UTF-8 span (accented)");
-
-        // Chrome is never landed on: a range covering all prose starts on line 2.
-        std::vector<int> off;
-        (void)model::visible_text(flat, off);
-        model::LineCol s, e;
-        model::map_range(flat, 0, 3, s, e);
-        check("textmap: start snaps to prose, never chrome", s.line == 2);
-
-        // Degenerate / empty inputs fail cleanly.
-        check("textmap: empty range rejected", !model::map_range(flat, 5, 5, s, e));
-        std::vector<model::FlatLine> no_prose = {{"Title", false, false}};
-        check("textmap: no prose -> false", !model::map_range(no_prose, 0, 3, s, e));
-    }
     // -- Shortcuts: the registry paradigm, exercised ---------------------------
     // A seed's claim isn't a fact until a consumer exercises it. The registry's
     // whole promise is that a key and its advertised row can't drift, because
@@ -492,37 +296,21 @@ int main() {
     }
 
 
-    // ── The quick-settings-tile stone: the app side of what the tile sends ──
-    // The SAME cases tools/test_extension_lib.mjs runs against lib.js, so the
-    // shell's cleaning and the app's can't drift apart unnoticed.
+    // ── The look: look.css and the tint list agree (s006) ──────────────────
     {
-        namespace tile = model::tile;
-        using W = tile::Where;
-        check("tile: CRLF -> LF, trailing blanks off, ends trimmed",
-              tile::cleaned("  One.  \r\nTwo. \t\r\n") == "One.\nTwo.");
-        check("tile: blank runs squeezed to one blank line",
-              tile::cleaned("A.\n\n\n\nB.") == "A.\n\nB.");
-        check("tile: blanks inside a line are kept",
-              tile::cleaned("a  b\tc") == "a  b\tc");
-        check("tile: lone CR is a line break",
-              tile::cleaned("a\rb") == "a\nb");
-        {
-            auto r = tile::request("   ", W::Line);
-            check("tile: empty line -> nothing, no error", r.text.empty() && r.error.empty());
-        }
-        check("tile: empty clipboard / selection -> its own error",
-              tile::request("", W::Clipboard).error == "The clipboard has no text." &&
-              tile::request("\n", W::Selection).error == "Nothing is selected.");
-        check("tile: text -> cleaned text",
-              tile::request(" The ball was thrown by Sam. ").text == "The ball was thrown by Sam.");
-        {
-            auto over = tile::request(std::string(tile::kMaxChars + 1, 'x'));
-            check("tile: too long -> error, nothing taken", over.text.empty() && !over.error.empty());
-            check("tile: exactly the cap is fine",
-                  tile::request(std::string(tile::kMaxChars, 'x')).text.size() == tile::kMaxChars);
-        }
-        check("tile: the cap counts characters, not bytes",
-              tile::codepoints("\xc3\xa9t\xc3\xa9") == 3);   // "été"
+        std::cout << "\n-- look --\n";
+        std::ifstream in(std::string(HUIPAD_SOURCE_DIR) + "/resources/look.css");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string css = ss.str();
+        auto have = model::look::css_tints(css);
+        auto want = model::look::tints();
+        std::sort(have.begin(), have.end());
+        std::sort(want.begin(), want.end());
+        check("look: look.css read", !css.empty());
+        check("look: every tint has its window gradient, none extra", have == want,
+              std::to_string(have.size()) + " vs " + std::to_string(want.size()));
+        check("look: no double hyphen inside a CSS comment", !model::look::css_comment_has_double_hyphen(css));
     }
 
     // ── KD100 -- decoder, table, discovery, dial (s002) ─────────────────────
@@ -675,6 +463,28 @@ int main() {
                   n.dial && *n.dial == "/dev/input/event18", n.dial.value_or("(none)"));
             check("kd100: discovery finds the Pad (to grab)", n.pad && *n.pad == "/dev/input/event16", n.pad.value_or("(none)"));
             check("kd100: other KD100 evdev nodes are listed for the log", n.other_inputs.size() == 1);
+            check("kd100: wired nodes are not 'unnamed'", !n.unnamed);
+            fs::remove_all(root);
+            // s008: on the wireless dongle the kernel only knows the id.
+            const std::string dongle = "DRIVER=hid-generic\nHID_ID=0003:0000256C:0000006D\nHID_NAME=HID 256c:006d\n";
+            check("kd100: the dongle (no name, KD100's id) is recognised",
+                  kd::is_kd100_hid(dongle) && kd::is_unnamed_kd100_hid(dongle));
+            check("kd100: an unnamed device with another id is not",
+                  !kd::is_kd100_hid("HID_ID=0003:0000046D:0000C52B\nHID_NAME=HID 046d:c52b\n"));
+            check("kd100: the GT2401 is still not", !kd::is_unnamed_kd100_hid(gt_uevent) && !kd::is_kd100_hid(gt_uevent));
+            put(root / "class/hidraw/hidraw0/device/uevent", "HID_ID=001C:000005AC:00000342\nHID_NAME=Apple SPI Trackpad\n");
+            put(root / "class/hidraw/hidraw2/device/uevent", dongle);
+            put(root / "class/hidraw/hidraw2/device/input/input12/event12/dev", "13:76\n");
+            put(root / "class/hidraw/hidraw3/device/uevent", dongle);
+            put(root / "class/hidraw/hidraw3/device/input/input13/event13/dev", "13:77\n");
+            put(root / "class/hidraw/hidraw3/device/input/input14/event14/dev", "13:78\n");
+            put(root / "class/input/event12/device/name", "HID 256c:006d\n");
+            const auto w = kd::find(root.string(), "/dev");
+            check("kd100: the dongle's two hidraw nodes are found", w.hidraw == std::vector<std::string>{"/dev/hidraw2", "/dev/hidraw3"});
+            check("kd100: ... marked unnamed", w.unnamed);
+            check("kd100: ... and its evdev nodes found by parent, to grab",
+                  w.grab == std::vector<std::string>{"/dev/input/event12", "/dev/input/event13", "/dev/input/event14"},
+                  std::to_string(w.grab.size()));
             const auto none = kd::find((root / "nope").string(), "/dev");
             check("kd100: no sysfs -> nothing, no throw", none.hidraw.empty() && !none.dial);
             fs::remove_all(root);
@@ -793,6 +603,247 @@ int main() {
             check("keymap: defaults -- Klimt has Photoshop keys and brush-size dial",
                   d.profile_for("io.github.scott8420.Klimt")->name == "Klimt" &&
                   d.resolve("key11", "klimt")->keys == "ctrl+-" && d.resolve("dial-cw", "klimt")->keys == "]");
+        }
+    }
+
+    // ── The keypad page's model -- keymap store, verbs, gate (s005) ──────────
+    {
+        std::cout << "\n-- keypad page --\n";
+        namespace km = model::keymap;
+        struct Fix {
+            km::Store s;
+            km::KeymapJournal j{s};
+            Fix() {
+                s.set_door([this] { return j.open(); });
+                km::Store::Loading load(s);
+                s.load(km::defaults());
+            }
+        };
+        const auto snap = [](const km::Store& s) { return km::serialize(s.keymap()); };
+        // THE GATE: every verb the page offers.
+        for (const auto& v : km::verbs::table()) {
+            Fix f;
+            const auto first = km::Store::id("Krita", "key1");
+            const auto before = snap(f.s);
+            v.run(f.j, f.s, first);
+            const auto after = snap(f.s);
+            const auto steps = f.j.size();
+            check("keypad gate/" + v.name + ": through the one door", f.s.strays() == 0);
+            check("keypad gate/" + v.name + ": is a step", steps > 0 && after != before);
+            for (std::size_t i = 0; i < steps; ++i) f.j.undo();
+            check("keypad gate/" + v.name + ": undo puts it back exactly", snap(f.s) == before);
+            for (std::size_t i = 0; i < steps; ++i) f.j.redo();
+            check("keypad gate/" + v.name + ": redo reproduces it", snap(f.s) == after);
+        }
+        {
+            Fix f;
+            f.s.put(km::Store::id("Krita", "key1"), std::nullopt);
+            check("keypad gate: a write around the door is a stray", f.s.strays() == 1);
+        }
+        {
+            Fix f;
+            std::string err;
+            check("keypad: set keys in Krita", km::verbs::set_keys(f.j, f.s, "Krita", "key13", " Ctrl + Shift + K ", &err), err);
+            check("keypad: the chord is stored normalised",
+                  f.s.binding(km::Store::id("Krita", "key13"))->keys == "ctrl+shift+k");
+            check("keypad: the step is named", f.j.undo_label() == "Key 13 in Krita: Ctrl+Shift+K", f.j.undo_label());
+            check("keypad: a bad chord is refused, nothing recorded",
+                  !km::verbs::set_keys(f.j, f.s, "Krita", "key13", "ctlr+k", &err) && f.j.size() == 1 &&
+                  err.find("ctlr") != std::string::npos, err);
+            check("keypad: setting the same thing again is no step",
+                  !km::verbs::set_keys(f.j, f.s, "Krita", "key13", "ctrl+shift+k") && f.j.size() == 1);
+            check("keypad: unknown profile / control refused",
+                  !km::verbs::set_wheel(f.j, f.s, "Nope", "key1", 1) && !km::verbs::set_wheel(f.j, f.s, "Krita", "knob", 1));
+            check("keypad: clear in an app falls back to System",
+                  km::verbs::clear(f.j, f.s, "Krita", "key12") &&
+                  f.s.keymap().resolve("key12", "krita")->keys == "playpause");
+            f.j.undo();
+            check("keypad: undo the clear -- Krita's own binding is back",
+                  f.s.keymap().resolve("key12", "krita")->keys == "ctrl+s");
+            check("keypad: clearing what isn't bound is no step",
+                  !km::verbs::clear(f.j, f.s, "Krita", "key17"));
+            check("keypad: a blank command is refused", !km::verbs::set_command(f.j, f.s, "System", "key1", "  "));
+            check("keypad: wheel 0 is refused", !km::verbs::set_wheel(f.j, f.s, "System", "dial-cw", 0));
+            check("keypad: the store saves as a valid keymap", [&] {
+                std::string e; return km::parse(km::serialize(f.s.keymap()), e).has_value(); }());
+        }
+        // Words for people.
+        check("keypad: pretty chords",
+              km::pretty_chord("ctrl+shift+z") == "Ctrl+Shift+Z" && km::pretty_chord("]") == "]" &&
+              km::pretty_chord("volumeup") == "Volume Up" && km::pretty_chord("f5") == "F5" &&
+              km::pretty_chord("super+pageup") == "Super+Page Up", km::pretty_chord("super+pageup"));
+        {
+            km::Action w; w.kind = km::Action::Kind::Wheel; w.wheel = -1;
+            km::Action w3; w3.kind = km::Action::Kind::Wheel; w3.wheel = 3;
+            km::Action c; c.kind = km::Action::Kind::Command; c.command = "gimp";
+            check("keypad: describe", km::describe(w) == "Scroll down" && km::describe(w3) == "Scroll up 3" &&
+                                      km::describe(c) == "Run: gimp");
+        }
+        check("keypad: control labels",
+              km::control_label("key7") == "Key 7" && km::control_label("dial-button") == "Dial button" &&
+              km::control_label("dial-cw") == "Dial right" && km::control_label("dial-ccw") == "Dial left");
+        // Recording: evdev code + modifiers -> a chord the daemon can send back.
+        check("keypad: record ctrl+shift+z", km::chord_from(true, true, false, false, KEY_Z) == "ctrl+shift+z");
+        check("keypad: record ] and F5 and Print",
+              km::chord_from(false, false, false, false, KEY_RIGHTBRACE) == "bracketright" &&
+              km::chord_from(false, false, false, false, KEY_F5) == "f5" &&
+              km::parse_chord(km::chord_from(false, false, true, false, KEY_SYSRQ)).has_value());
+        check("keypad: a lone modifier is not a chord yet", km::chord_from(true, false, false, false, KEY_LEFTCTRL).empty());
+        check("keypad: an unsendable key gives nothing", km::chord_from(false, false, false, false, KEY_CALC).empty());
+        check("keypad: every sendable code records and parses back to itself", [] {
+            for (int code : km::all_key_codes()) {
+                if (km::is_modifier(code)) continue;
+                const auto c = km::parse_chord(km::chord_from(false, false, false, false, code));
+                if (!c || c->size() != 1 || (*c)[0] != code) return false;
+            }
+            return true;
+        }());
+        // The drawn dial (s006): button inside, ring halves left / right.
+        check("keypad: dial zones",
+              km::dial_zone(0, 0, 30, 80) == "dial-button" && km::dial_zone(10, -20, 30, 80) == "dial-button" &&
+              km::dial_zone(-50, 5, 30, 80) == "dial-ccw" && km::dial_zone(50, -40, 30, 80) == "dial-cw" &&
+              km::dial_zone(90, 0, 30, 80).empty() && km::dial_zone(0, 79, 30, 80) == "dial-cw");
+        // Colours (s006).
+        check("keypad: colours", km::is_color("#3B82f6") && !km::is_color("3b82f6") && !km::is_color("#3b82f") &&
+                                 !km::is_color("#3b82fg"));
+        {
+            Fix f;
+            check("keypad: colour a bound key", km::verbs::set_color(f.j, f.s, "Krita", "key1", "#ff0000") &&
+                  f.s.binding(km::Store::id("Krita", "key1"))->color == "#ff0000" &&
+                  f.j.undo_label() == "Colour of Key 1 in Krita", f.j.undo_label());
+            check("keypad: a new action keeps the key's colour",
+                  km::verbs::set_keys(f.j, f.s, "Krita", "key1", "ctrl+y") &&
+                  f.s.binding(km::Store::id("Krita", "key1"))->color == "#ff0000");
+            check("keypad: an unbound key can't be coloured; a bad colour is refused",
+                  !km::verbs::set_color(f.j, f.s, "Krita", "key18", "#00ff00") &&
+                  !km::verbs::set_color(f.j, f.s, "Krita", "key1", "red"));
+            std::string e;
+            const auto back = km::parse(km::serialize(f.s.keymap()), e);
+            check("keypad: the colour survives the file", back && back->resolve("key1", "krita")->color == "#ff0000", e);
+            check("keypad: a bad colour in the file is named",
+                  !km::parse(R"({"profiles":[{"name":"S","bindings":{"key1":{"keys":"a","color":"blue"}}}]})", e) &&
+                  e.find("color") != std::string::npos, e);
+            check("keypad: reset colour", km::verbs::set_color(f.j, f.s, "Krita", "key1", "") &&
+                  f.s.binding(km::Store::id("Krita", "key1"))->color.empty());
+        }
+        {
+            const auto d = km::defaults();
+            bool ok = true;
+            for (const auto& p : d.profiles) ok = ok && model::look::is_tint(km::profile_tint(d, p.name));
+            check("keypad: every profile gets a look tint; System is indigo",
+                  ok && km::profile_tint(d, "System") == "indigo" && km::profile_tint(d, "Krita") != km::profile_tint(d, "Klimt"));
+            int coloured = 0;
+            bool valid = true;
+            for (const auto& p : d.profiles)
+                for (const auto& [c, a] : p.bindings)
+                    if (!a.color.empty()) { ++coloured; valid = valid && km::is_color(a.color); }
+            bool button = true;
+            for (const auto& p : d.profiles) button = button && p.bindings.count("dial-button");
+            check("keypad: every starter profile gives the dial button a job", button);
+            check("keypad: the starter is colourful, every colour valid", coloured >= 30 && valid,
+                  std::to_string(coloured));
+            std::string e2;
+            const auto back = km::parse(km::serialize(d), e2);
+            check("keypad: starter colours survive save + load",
+                  back && back->profiles.size() == d.profiles.size() &&
+                  back->profiles[0].bindings.at("key1").color == d.profiles[0].bindings.at("key1").color, e2);
+        }
+        // s007: profiles.
+        {
+            Fix f;
+            std::string err;
+            check("profiles: add an app profile", km::verbs::add_profile(f.j, f.s, "Inkscape", {"org.inkscape.Inkscape"}, &err) &&
+                  f.s.keymap().profiles.back().name == "Inkscape", err);
+            check("profiles: a taken name is refused, said why",
+                  !km::verbs::add_profile(f.j, f.s, "Krita", {"x"}, &err) && err.find("Krita") != std::string::npos, err);
+            check("profiles: no app ids is refused", !km::verbs::add_profile(f.j, f.s, "Gimp", {}, &err));
+            check("profiles: a name with a newline is refused", !km::verbs::add_profile(f.j, f.s, "a\nb", {"x"}, &err));
+            check("profiles: \"next\" can't be a name", !km::verbs::add_profile(f.j, f.s, "next", {"x"}, &err));
+            f.j.undo();
+            check("profiles: add undone", !f.s.profile("Inkscape"));
+            const auto order = [&] { std::string o; for (const auto& p : f.s.keymap().profiles) o += p.name + ","; return o; };
+            check("profiles: rename keeps its place and its keys",
+                  km::verbs::rename_profile(f.j, f.s, "Krita", "Krita 5", &err) && order() == "System,Krita 5,Klimt," &&
+                  f.s.binding(km::Store::id("Krita 5", "key3"))->keys == "b", order());
+            f.j.undo();
+            check("profiles: rename undone, same place", order() == "System,Krita,Klimt,", order());
+            check("profiles: System can't be deleted", !km::verbs::delete_profile(f.j, f.s, "System"));
+            check("profiles: delete Krita", km::verbs::delete_profile(f.j, f.s, "Krita") && order() == "System,Klimt,");
+            f.j.undo();
+            check("profiles: delete undone, back in its place with its keys",
+                  order() == "System,Krita,Klimt," && f.s.binding(km::Store::id("Krita", "key3")).has_value());
+            check("profiles: set apps", km::verbs::set_apps(f.j, f.s, "Klimt", km::verbs::split_apps("io.github.scott8420.Klimt.desktop, klimt, klimt-dev"), &err) &&
+                  f.s.profile("Klimt")->apps == std::vector<std::string>{"io.github.scott8420.Klimt", "klimt", "klimt-dev"}, err);
+            check("profiles: System lists no apps", !km::verbs::set_apps(f.j, f.s, "System", {"x"}, &err));
+            check("profiles: an id with a space is refused", !km::verbs::set_apps(f.j, f.s, "Klimt", {"my app"}, &err));
+            check("profiles: pick a tint", km::verbs::set_tint(f.j, f.s, "Krita", "lime") && km::profile_tint(f.s.keymap(), "Krita") == "lime");
+            check("profiles: not a tint is refused", !km::verbs::set_tint(f.j, f.s, "Krita", "plaid"));
+            std::string e2;
+            const auto back = km::parse(km::serialize(f.s.keymap()), e2);
+            check("profiles: the tint survives the file", back && back->profiles[1].tint == "lime", e2);
+            check("profiles: back to automatic", km::verbs::set_tint(f.j, f.s, "Krita", "") && km::profile_tint(f.s.keymap(), "Krita") != "lime");
+            check("profiles: two profiles with one name don't parse",
+                  !km::parse(R"({"profiles":[{"name":"A"},{"name":"A","apps":["x"]}]})", e2) && e2.find("two profiles") != std::string::npos, e2);
+            check("profiles: a bad tint doesn't parse", !km::parse(R"({"profiles":[{"name":"A","tint":"plaid"}]})", e2));
+            check("profiles: split_apps trims, drops .desktop and repeats",
+                  km::verbs::split_apps(" a.b.desktop,\nkrita ; Krita,, ") == std::vector<std::string>{"a.b", "krita"});
+            check("profiles: free_name", km::verbs::free_name(f.s, "Krita") == "Krita 2" && km::verbs::free_name(f.s, "Gimp") == "Gimp");
+        }
+        {
+            Fix f;
+            check("switch: a key switches profile", km::verbs::set_switch(f.j, f.s, "System", "dial-button", "next") &&
+                  km::describe(*f.s.binding(km::Store::id("System", "dial-button"))) == "Next profile");
+            check("switch: to a profile that isn't there is refused", !km::verbs::set_switch(f.j, f.s, "System", "key1", "Nope"));
+            const auto& k = f.s.keymap();
+            check("switch: next cycles Auto -> each profile -> Auto",
+                  km::next_pin(k, "", "next") == "System" && km::next_pin(k, "System", "next") == "Krita" &&
+                  km::next_pin(k, "Krita", "next") == "Klimt" && km::next_pin(k, "Klimt", "next").empty());
+            const km::Profile* kr = f.s.profile("Krita");
+            check("switch: a pinned profile resolves like a focused one",
+                  k.resolve_in(kr, "key3") == k.resolve("key3", "krita") &&
+                  k.resolve_in(kr, "key13") == k.resolve("key13", "") && k.resolve_in(nullptr, "key1") == k.resolve("key1", ""));
+            check("switch: auto and a name", km::next_pin(k, "Krita", "auto").empty() && km::next_pin(k, "", "Klimt") == "Klimt" &&
+                  km::next_pin(k, "Krita", "Gone") == "Krita");
+            std::string e2;
+            const auto back = km::parse(km::serialize(k), e2);
+            check("switch: the profile action survives the file",
+                  back && back->profiles[0].bindings.at("dial-button").kind == km::Action::Kind::Profile &&
+                  back->profiles[0].bindings.at("dial-button").profile == "next", e2);
+        }
+        // s007: the window remembers its size.
+        {
+            namespace win = model::window;
+            const win::State st{1280, 840, true};
+            const auto back = win::parse(win::serialize(st));
+            check("window: size + maximized survive the file", back && *back == st);
+            check("window: silly sizes are clamped", win::parse(R"({"width": 5, "height": 99999})")->width == 400 &&
+                  win::parse(R"({"width": 5, "height": 99999})")->height == 10000);
+            check("window: not JSON -> nothing (the defaults are used)", !win::parse("nope"));
+        }
+        // The drawn keypad.
+        {
+            const auto& L = km::keypad_layout();
+            std::vector<std::string> seen;
+            bool overlap = false, inside = true;
+            std::vector<std::vector<int>> grid(5, std::vector<int>(4, 0));
+            for (const auto& c : L) {
+                seen.push_back(c.control);
+                for (int r = c.row; r < c.row + c.rows; ++r)
+                    for (int col = c.col; col < c.col + c.cols; ++col) {
+                        if (r < 0 || r >= 5 || col < 0 || col >= 4) { inside = false; continue; }
+                        if (grid[static_cast<std::size_t>(r)][static_cast<std::size_t>(col)]++) overlap = true;
+                    }
+            }
+            std::sort(seen.begin(), seen.end());
+            const bool unique = std::adjacent_find(seen.begin(), seen.end()) == seen.end();
+            bool all = seen.size() == 18;
+            for (int k = 1; k <= 18; ++k)
+                all = all && std::find(seen.begin(), seen.end(), "key" + std::to_string(k)) != seen.end();
+            check("keypad: layout has the 18 keys, each once", all && unique, std::to_string(seen.size()));
+            check("keypad: layout cells don't overlap and fit 4x5", !overlap && inside);
+            int keyrows_full = 0;
+            for (int r = 0; r < 5; ++r) keyrows_full += std::all_of(grid[static_cast<std::size_t>(r)].begin(), grid[static_cast<std::size_t>(r)].end(), [](int n) { return n == 1; });
+            check("keypad: the five key rows are full (no gaps)", keyrows_full == 5);
         }
     }
 

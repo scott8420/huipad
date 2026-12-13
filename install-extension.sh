@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# install-extension.sh -- put the Huipad tile in GNOME's quick settings panel.
-# The quick-settings-tile stone's second half (jot's / Fowler's installer).
-#
-# The tile hands text to Huipad over D-Bus (ActivateAction "receive-text"),
-# which needs the desktop entry + D-Bus service install-desktop.sh writes --
-# so that runs first if it has not.
+# install-extension.sh -- the Huipad focus extension: tells huipadd which app
+# has focus, so per-app keypad profiles switch by themselves.
 #
 # Copies extension/huipad-tile@scott8420.github.io (plus the logo, from
 # resources/ -- one copy of the icon in the tree) into
@@ -28,14 +24,8 @@ DEST="$DATA/gnome-shell/extensions/$UUID"
 if [ "${1:-}" = "--uninstall" ]; then
     gnome-extensions disable "$UUID" 2>/dev/null || true
     rm -rf "$DEST"
-    echo "Removed the Huipad tile. Log out and in to clear it from the shell."
+    echo "Removed the Huipad focus extension. Log out and in to clear it from the shell."
     exit 0
-fi
-
-if [ ! -f "$DATA/applications/$APP_ID.desktop" ]; then
-    echo "Huipad's desktop entry is not installed -- running install-desktop.sh first."
-    ./install-desktop.sh
-    echo ""
 fi
 
 NEW=1
@@ -64,7 +54,7 @@ enable_at_login
 
 if [ "$NEW" = "1" ]; then
     echo ""
-    echo "First install: log out and back in, then the Huipad tile is in quick settings."
+    echo "First install: log out and back in, then per-app profiles follow focus."
     echo "(If it is not, run: gnome-extensions enable $UUID)"
 else
     echo "Updated. Log out and back in to load the new code."

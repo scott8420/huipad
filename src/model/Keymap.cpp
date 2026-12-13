@@ -2,9 +2,14 @@
 
 #include <linux/input-event-codes.h>
 #include "json.hpp"
+#include "model/Look.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <utility>
 
 namespace huipad::model::keymap {
@@ -92,6 +97,19 @@ std::optional<std::vector<int>> parse_chord(std::string_view chord, std::string*
     return codes;
 }
 
+std::string normalize_chord(std::string_view chord) {
+    std::string out;
+    std::size_t pos = 0;
+    while (pos <= chord.size()) {
+        std::size_t plus = chord.find('+', pos);
+        if (plus == std::string_view::npos) plus = chord.size();
+        if (!out.empty()) out += '+';
+        out += lower(trim(chord.substr(pos, plus - pos)));
+        pos = plus + 1;
+    }
+    return out;
+}
+
 std::vector<int> all_key_codes() {
     std::vector<int> out(std::begin(kLetters), std::end(kLetters));
     out.insert(out.end(), std::begin(kDigits), std::end(kDigits));
@@ -142,8 +160,12 @@ const Profile* Keymap::profile_for(std::string_view app) const {
 }
 
 const Action* Keymap::resolve(std::string_view control, std::string_view app) const {
+    return resolve_in(profile_for(app), control);
+}
+
+const Action* Keymap::resolve_in(const Profile* p, std::string_view control) const {
     const std::string c(control);
-    if (const Profile* p = profile_for(app); p && !p->apps.empty()) {
+    if (p && !p->apps.empty()) {
         if (auto it = p->bindings.find(c); it != p->bindings.end()) return &it->second;
     }
     if (const Profile* s = system()) {
@@ -158,9 +180,16 @@ using nlohmann::json;
 namespace {
 bool action_from(const json& j, Action& a, std::string& err) {
     if (!j.is_object()) { err = "an action is an object like {\"keys\": \"ctrl+z\"}"; return false; }
+    if (j.contains("color")) {
+        if (!j["color"].is_string() || !is_color(j["color"].get<std::string>())) {
+            err = "color must look like \"#3b82f6\"";
+            return false;
+        }
+        a.color = j["color"].get<std::string>();
+    }
     const int kinds = static_cast<int>(j.contains("keys")) + static_cast<int>(j.contains("wheel")) +
-                      static_cast<int>(j.contains("command"));
-    if (kinds != 1) { err = "an action has exactly one of keys / wheel / command"; return false; }
+                      static_cast<int>(j.contains("command")) + static_cast<int>(j.contains("profile"));
+    if (kinds != 1) { err = "an action has exactly one of keys / wheel / command / profile"; return false; }
     if (j.contains("keys")) {
         if (!j["keys"].is_string()) { err = "keys must be a string"; return false; }
         a.kind = Action::Kind::Keys;
@@ -173,6 +202,13 @@ bool action_from(const json& j, Action& a, std::string& err) {
         if (!j["wheel"].is_number_integer() || j["wheel"].get<int>() == 0) { err = "wheel must be a non-zero integer"; return false; }
         a.kind = Action::Kind::Wheel;
         a.wheel = j["wheel"].get<int>();
+    } else if (j.contains("profile")) {
+        if (!j["profile"].is_string() || trim(j["profile"].get<std::string>()).empty()) {
+            err = "profile must be \"next\", \"auto\" or a profile's name";
+            return false;
+        }
+        a.kind = Action::Kind::Profile;
+        a.profile = trim(j["profile"].get<std::string>());
     } else {
         if (!j["command"].is_string() || trim(j["command"].get<std::string>()).empty()) { err = "command must be a non-empty string"; return false; }
         a.kind = Action::Kind::Command;
@@ -182,12 +218,15 @@ bool action_from(const json& j, Action& a, std::string& err) {
 }
 
 json action_to(const Action& a) {
+    json j = json::object();
     switch (a.kind) {
-        case Action::Kind::Keys:    return {{"keys", a.keys}};
-        case Action::Kind::Wheel:   return {{"wheel", a.wheel}};
-        case Action::Kind::Command: return {{"command", a.command}};
+        case Action::Kind::Keys:    j["keys"] = a.keys; break;
+        case Action::Kind::Wheel:   j["wheel"] = a.wheel; break;
+        case Action::Kind::Command: j["command"] = a.command; break;
+        case Action::Kind::Profile: j["profile"] = a.profile; break;
     }
-    return json::object();
+    if (!a.color.empty()) j["color"] = a.color;
+    return j;
 }
 }  // namespace
 
@@ -217,6 +256,15 @@ std::optional<Keymap> parse(std::string_view text, std::string& error) {
                 p.apps.push_back(trim(a.get<std::string>()));
             }
         }
+        if (pj.contains("tint")) {
+            if (!pj["tint"].is_string() || !look::is_tint(pj["tint"].get<std::string>())) {
+                error = at + ".tint: one of the look's tints (indigo, magenta, teal, ...)";
+                return std::nullopt;
+            }
+            p.tint = pj["tint"].get<std::string>();
+        }
+        for (const auto& q : km.profiles)
+            if (q.name == p.name) { error = at + ": two profiles are called \"" + p.name + "\""; return std::nullopt; }
         if (p.apps.empty() && ++systems > 1) { error = at + ": only one profile may have no apps (the System profile)"; return std::nullopt; }
         if (pj.contains("bindings")) {
             if (!pj["bindings"].is_object()) { error = at + ".bindings: an object of control -> action"; return std::nullopt; }
@@ -241,11 +289,186 @@ std::string serialize(const Keymap& km) {
         json pj;
         pj["name"] = p.name;
         if (!p.apps.empty()) pj["apps"] = p.apps;
+        if (!p.tint.empty()) pj["tint"] = p.tint;
         pj["bindings"] = json::object();
         for (const auto& [ctl, a] : p.bindings) pj["bindings"][ctl] = action_to(a);
         j["profiles"].push_back(pj);
     }
     return j.dump(2) + "\n";
+}
+
+// ── For people ──────────────────────────────────────────────────────────────
+std::string pretty_chord(std::string_view chord) {
+    static const std::vector<std::pair<std::string_view, std::string_view>> names = {
+        {"ctrl", "Ctrl"}, {"control", "Ctrl"}, {"rctrl", "Right Ctrl"}, {"shift", "Shift"},
+        {"rshift", "Right Shift"}, {"alt", "Alt"}, {"altgr", "AltGr"}, {"super", "Super"},
+        {"meta", "Super"}, {"win", "Super"}, {"space", "Space"}, {"tab", "Tab"},
+        {"enter", "Enter"}, {"return", "Enter"}, {"esc", "Esc"}, {"escape", "Esc"},
+        {"backspace", "Backspace"}, {"delete", "Delete"}, {"del", "Delete"},
+        {"insert", "Insert"}, {"home", "Home"}, {"end", "End"}, {"pageup", "Page Up"},
+        {"pagedown", "Page Down"}, {"up", "Up"}, {"down", "Down"}, {"left", "Left"},
+        {"right", "Right"}, {"minus", "-"}, {"equal", "="}, {"bracketleft", "["},
+        {"bracketright", "]"}, {"semicolon", ";"}, {"apostrophe", "'"}, {"grave", "`"},
+        {"comma", ","}, {"period", "."}, {"slash", "/"}, {"backslash", "\\"},
+        {"printscreen", "Print"}, {"print", "Print"}, {"menu", "Menu"},
+        {"volumeup", "Volume Up"}, {"volumedown", "Volume Down"}, {"mute", "Mute"},
+        {"playpause", "Play/Pause"}, {"next", "Next Track"}, {"previous", "Previous Track"},
+        {"brightnessup", "Brightness Up"}, {"brightnessdown", "Brightness Down"},
+    };
+    std::string out;
+    std::size_t pos = 0;
+    while (pos <= chord.size()) {
+        std::size_t plus = chord.find('+', pos);
+        if (plus == std::string_view::npos) plus = chord.size();
+        const std::string part = lower(trim(chord.substr(pos, plus - pos)));
+        std::string shown = part;
+        for (const auto& [k, v] : names) if (k == part) { shown = std::string(v); break; }
+        if (shown == part && !part.empty()) {
+            if (part.size() == 1) shown = std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(part[0]))));
+            else if (part[0] == 'f') shown = "F" + part.substr(1);
+        }
+        if (!out.empty()) out += "+";
+        out += shown;
+        pos = plus + 1;
+    }
+    return out;
+}
+
+std::string describe(const Action& a) {
+    switch (a.kind) {
+        case Action::Kind::Keys: return pretty_chord(a.keys);
+        case Action::Kind::Wheel: {
+            const int n = a.wheel < 0 ? -a.wheel : a.wheel;
+            return std::string(a.wheel < 0 ? "Scroll down" : "Scroll up") + (n == 1 ? "" : " " + std::to_string(n));
+        }
+        case Action::Kind::Command: return "Run: " + a.command;
+        case Action::Kind::Profile:
+            if (a.profile == "next") return "Next profile";
+            if (a.profile == "auto") return "Profile: follow focus";
+            return "Profile: " + a.profile;
+    }
+    return {};
+}
+
+std::string control_label(std::string_view c) {
+    if (c == "dial-button") return "Dial button";
+    if (c == kDialCw) return "Dial right";
+    if (c == kDialCcw) return "Dial left";
+    if (c.size() > 3 && c.substr(0, 3) == "key") return "Key " + std::string(c.substr(3));
+    return std::string(c);
+}
+
+std::string key_name(int code) {
+    for (int i = 0; i < 26; ++i) if (kLetters[i] == code) return std::string(1, static_cast<char>('a' + i));
+    for (int i = 0; i < 10; ++i) if (kDigits[i] == code) return std::string(1, static_cast<char>('0' + i));
+    for (int i = 0; i < 24; ++i) if (kF[i] == code) return "f" + std::to_string(i + 1);
+    // The first name listed for a code is its canonical one.
+    for (const auto& [name, c] : named_keys()) if (c == code) return std::string(name);
+    return {};
+}
+
+bool is_modifier(int code) {
+    return code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL || code == KEY_LEFTSHIFT ||
+           code == KEY_RIGHTSHIFT || code == KEY_LEFTALT || code == KEY_RIGHTALT ||
+           code == KEY_LEFTMETA || code == KEY_RIGHTMETA;
+}
+
+std::string chord_from(bool ctrl, bool shift, bool alt, bool super, int code) {
+    const std::string k = key_name(code);
+    if (k.empty() || is_modifier(code)) return {};
+    std::string out;
+    if (ctrl) out += "ctrl+";
+    if (alt) out += "alt+";
+    if (shift) out += "shift+";
+    if (super) out += "super+";
+    return out + k;
+}
+
+const std::vector<Cell>& keypad_layout() {
+    static const std::vector<Cell> cells = [] {
+        std::vector<Cell> v;
+        for (int k = 1; k <= 15; ++k)
+            v.push_back({"key" + std::to_string(k), (k - 1) % 4, (k - 1) / 4, 1, 1});
+        v.push_back({"key17", 3, 3, 1, 2});   // tall
+        v.push_back({"key18", 0, 4, 2, 1});   // wide
+        v.push_back({"key16", 2, 4, 1, 1});   // small bottom
+        return v;
+    }();
+    return cells;
+}
+
+std::string dial_zone(double dx, double dy, double inner, double outer) {
+    const double r = std::hypot(dx, dy);
+    if (r <= inner) return "dial-button";
+    if (r > outer) return {};
+    return dx < 0 ? std::string(kDialCcw) : std::string(kDialCw);
+}
+
+bool is_color(std::string_view c) {
+    if (c.size() != 7 || c[0] != '#') return false;
+    return std::all_of(c.begin() + 1, c.end(), [](char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+    });
+}
+
+std::string profile_tint(const Keymap& km, const std::string& profile) {
+    static const char* kApps[] = {"magenta", "teal", "orange", "green", "sky", "rose",
+                                  "amber", "violet", "lime", "emerald"};
+    for (const auto& p : km.profiles)
+        if (p.name == profile && look::is_tint(p.tint)) return p.tint;
+    int n = 0;
+    for (const auto& p : km.profiles) {
+        if (p.apps.empty()) { if (p.name == profile) return "indigo"; continue; }
+        if (p.name == profile) return kApps[n % 10];
+        ++n;
+    }
+    return "slate";
+}
+
+std::string next_pin(const Keymap& km, const std::string& pinned, const std::string& target) {
+    if (target == "auto") return {};
+    if (target != "next") {
+        for (const auto& p : km.profiles) if (p.name == target) return target;
+        return pinned;
+    }
+    if (km.profiles.empty()) return {};
+    if (pinned.empty()) return km.profiles.front().name;
+    for (std::size_t i = 0; i < km.profiles.size(); ++i)
+        if (km.profiles[i].name == pinned) return i + 1 < km.profiles.size() ? km.profiles[i + 1].name : std::string();
+    return {};   // the pinned profile is gone: back to Auto
+}
+
+bool valid_profile_name(std::string_view name) {
+    if (name.empty() || name.find('\n') != std::string_view::npos || name.find('\r') != std::string_view::npos)
+        return false;
+    if (name.front() == ' ' || name.back() == ' ') return false;
+    std::size_t chars = 0;
+    for (unsigned char c : name) if ((c & 0xC0) != 0x80) ++chars;
+    return chars <= 40 && name != "next" && name != "auto";
+}
+
+bool read_file(const std::string& path, std::string& out, std::string& why) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) { why = "can't open it"; return false; }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+bool write_file(const std::string& path, const std::string& text, std::string& why) {
+    namespace fs = std::filesystem;
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) { why = "can't write in that folder"; return false; }
+        o << text;
+        if (!o.flush()) { why = "the write failed"; return false; }
+    }
+    std::error_code ec;
+    fs::rename(tmp, path, ec);
+    if (ec) { why = ec.message(); fs::remove(tmp, ec); return false; }
+    return true;
 }
 
 Keymap defaults() {
@@ -282,6 +505,7 @@ Keymap defaults() {
     sys.bindings["key18"] = keys("ctrl+alt+shift+r");   // start / stop screen recording
     sys.bindings["dial-cw"]  = wheel(-1);
     sys.bindings["dial-ccw"] = wheel(1);
+    sys.bindings["dial-button"] = keys("super+a");     // show the apps grid (Scott, s006: the button must do something)
 
     // Krita's stock shortcuts. Key numbers are the s001 press order, not yet
     // the physical layout -- the keypad page (M3) is where they get placed.
@@ -300,6 +524,7 @@ Keymap defaults() {
     krita.bindings["key12"] = keys("ctrl+s");       // save
     krita.bindings["dial-cw"]  = keys("]");         // brush size up
     krita.bindings["dial-ccw"] = keys("[");         // brush size down
+    krita.bindings["dial-button"] = keys("5");      // reset canvas rotation
 
     // Klimt -- Scott's own Photoshop-like app (s003). Photoshop's stock
     // shortcuts until Klimt's own are known. App id confirmed on Scott's
@@ -323,6 +548,34 @@ Keymap defaults() {
     klimt.bindings["key16"] = keys("ctrl+0");       // fit on screen
     klimt.bindings["dial-cw"]  = keys("]");         // brush size up
     klimt.bindings["dial-ccw"] = keys("[");         // brush size down
+    klimt.bindings["dial-button"] = keys("ctrl+1"); // zoom 100% (Photoshop)
+
+    // s006: the starter is colourful (Scott: "make it colorful like rouster").
+    // Keys that belong together share a colour; every one can be changed on
+    // the keypad page (set_color), or reset to the colour of what it does.
+    const auto paint = [](Profile& p, std::initializer_list<const char*> controls, const char* hex) {
+        for (const char* c : controls)
+            if (auto it = p.bindings.find(c); it != p.bindings.end()) it->second.color = hex;
+    };
+    const char* kRose = "#f43f5e", *kViolet = "#8b5cf6", *kSky = "#0ea5e9", *kAmber = "#f59e0b",
+              *kEmerald = "#10b981", *kMagenta = "#d946ef", *kOrange = "#f97316", *kTeal = "#14b8a6",
+              *kLime = "#84cc16", *kIndigo = "#6366f1";
+    paint(sys, {"key1", "key2", "key3", "key18"}, kRose);                       // screenshots, recording
+    paint(sys, {"key4", "key5", "key6"}, kViolet);                              // overview, workspaces
+    paint(sys, {"key7", "key8", "key9"}, kSky);                                 // clipboard
+    paint(sys, {"key10", "key11"}, kAmber);                                     // undo, redo
+    paint(sys, {"key12", "key13", "key14", "key15", "key16", "key17"}, kEmerald); // media
+    for (Profile* p : {&krita, &klimt}) {
+        paint(*p, {"key1", "key2"}, kAmber);                                    // undo, redo
+        paint(*p, {"key3", "key4", "dial-cw", "dial-ccw"}, kMagenta);           // brush, eraser, size
+        paint(*p, {"key5", "key6"}, kSky);                                      // pan, rotate
+        paint(*p, {"key7", "key8"}, kOrange);                                   // colours
+        paint(*p, {"key10", "key11", "key16"}, kTeal);                          // zoom, fit
+        paint(*p, {"key12"}, kEmerald);                                         // save
+    }
+    paint(krita, {"key9"}, kSky);                                               // mirror view
+    paint(klimt, {"key9"}, kIndigo);                                            // move
+    paint(klimt, {"key13", "key14", "key15"}, kLime);                           // selections
 
     return Keymap{{std::move(sys), std::move(krita), std::move(klimt)}};
 }

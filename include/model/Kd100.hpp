@@ -105,8 +105,13 @@ struct HidId { std::uint16_t vendor = 0, product = 0; };
 std::string uevent_value(std::string_view uevent, std::string_view key);
 // "0003:0000256C:0000006D" -> {0x256c, 0x006d}.
 std::optional<HidId> parse_hid_id(std::string_view hid_id);
-// A hidraw node is the KD100 when its id is 256c:006d AND its name says KD100.
+// A hidraw node is the KD100 when its id is 256c:006d AND its name says KD100
+// -- or (s008) it has no name of its own: the wireless dongle reports no
+// product string, so the kernel calls it "HID 256c:006d". The GT2401 (same
+// id) always names itself, so it is still left alone.
 bool is_kd100_hid(std::string_view uevent);
+// The dongle's case: id 256c:006d with the kernel's generic name.
+bool is_unnamed_kd100_hid(std::string_view uevent);
 // An evdev node's name is the KD100's Dial / Pad device.
 bool is_kd100_dial_name(std::string_view input_name);
 bool is_kd100_pad_name(std::string_view input_name);
@@ -116,6 +121,11 @@ struct Nodes {
     std::optional<std::string> dial;       // "/dev/input/event18"
     std::optional<std::string> pad;        // the kernel's Pad (keys 1-9): grabbed in M2 so they don't double-fire
     std::vector<std::string> other_inputs; // other KD100 evdev names, for the log
+    // s008: every evdev node that hangs off a KD100 hidraw's HID device, by
+    // sysfs parent rather than by name -- found the same way wired or on the
+    // dongle (whose nodes have generic names). Grabbed so nothing double-fires.
+    std::vector<std::string> grab;
+    bool unnamed = false;                  // found by id only (the dongle)
 };
 // Scan <sysfs>/class/hidraw and <sysfs>/class/input. Device paths are
 // <dev>/<node name>. Never by number: numbers move between boots.

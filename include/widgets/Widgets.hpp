@@ -8,7 +8,11 @@
 #include <gtkmm/label.h>
 #include <gtkmm/listbox.h>
 #include <gtkmm/menubutton.h>
+#include <gtkmm/dropdown.h>
+#include <gtkmm/grid.h>
 #include <gtkmm/overlay.h>
+#include <gtkmm/spinbutton.h>
+#include <gtkmm/togglebutton.h>
 #include <gtkmm/revealer.h>
 #include <gtkmm/scale.h>
 #include <gtkmm/scrolledwindow.h>
@@ -34,5 +38,9 @@ using ScrolledWindow = Named<Gtk::ScrolledWindow>;
 using Stack          = Named<Gtk::Stack>;
 using StackSidebar   = Named<Gtk::StackSidebar>;
 using TextView       = Named<Gtk::TextView>;   // s002: the demo document
+using DropDown       = Named<Gtk::DropDown>;   // s005: the keypad page
+using Grid           = Named<Gtk::Grid>;
+using SpinButton     = Named<Gtk::SpinButton>;
+using ToggleButton   = Named<Gtk::ToggleButton>;
 
 }  // namespace huipad::widgets

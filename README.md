@@ -15,15 +15,24 @@ directly.
 - **huipadd** -- a small GTK-free daemon (systemd user service): reads the
   KD100's hidraw node and the dial, sends keystrokes / wheel / commands through
   uinput. Keys work with the app closed.
-- **huipad** -- the GTK 4 app: the keypad image, record a shortcut or a command
-  per key, profiles, writes the keymap JSON the daemon reloads.
-- **Quick Settings tile** -- switch profiles without opening the app.
+- **huipad** -- the GTK 4 app: profiles in the left panel, a drawing of the
+  keypad (the dial as a ring with a button inside), record a shortcut, scroll
+  or command per key and give each key its own colour; writes the keymap JSON
+  the daemon reloads.
+- **Focus extension** -- a GNOME Shell extension that tells huipadd which app
+  has focus, so app profiles switch by themselves, and shows a profile
+  switched by hand on screen.
 
 Status: s003 -- `huipadd` reads every key and the dial and acts on them
 (keystrokes, scroll, commands) from `~/.config/huipad/keymap.json`: a System
 profile for everywhere, plus app profiles (Krita and Klimt to start) that override it.
 The Shell extension tells it which app has focus, so profiles switch by
-themselves (s004). See `../docs/HANDOFF.md`.
+themselves (s004). The app opens on the Keypad page: a drawing of the KD100
+where you click a key and set what it does, per profile (s005). s006: profiles
+in the left panel, the drawn dial, Rouster's colours and per-key colours.
+s007: add / rename / delete app profiles from the app, and a key or the dial
+button can switch profile by hand (shown on screen). See
+`../docs/HANDOFF.md`.
 
 ## Build & run
 

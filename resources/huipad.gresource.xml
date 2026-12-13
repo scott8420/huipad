@@ -14,4 +14,8 @@
   <gresource prefix="/io/github/scott8420/Huipad/icons/scalable/apps">
     <file preprocess="xml-stripblanks" alias="huipad-logo-symbolic.svg">icons/scalable/apps/huipad-logo-symbolic.svg</file>
   </gresource>
+  <!-- s006: the look (Rouster's skin), loaded by look::install(). -->
+  <gresource prefix="/io/github/scott8420/Huipad">
+    <file>look.css</file>
+  </gresource>
 </gresources>

@@ -1,17 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=Huipad
-GenericName=gtkmm Seed
-Comment=The gtkmm-4 paradigms, done once, the house way
+GenericName=Keypad settings
+Comment=Set what each key and the dial of a Huion KD100 do, per app
 Exec=@EXEC@
 Icon=io.github.scott8420.Huipad
 Terminal=false
-Categories=Development;
+Categories=Settings;HardwareSettings;
+Keywords=keypad;huion;kd100;shortcuts;macro;
 StartupNotify=true
 StartupWMClass=io.github.scott8420.Huipad
 DBusActivatable=true
-Actions=send-clipboard;
-
-[Desktop Action send-clipboard]
-Name=Send clipboard
-Exec=@EXEC@ --send-clipboard

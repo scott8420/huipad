@@ -6,6 +6,7 @@
 #include "Appearance.hpp"
 #include "Log.hpp"
 #include "Css.hpp"
+#include "Look.hpp"
 
 #include <gtkmm/cssprovider.h>
 #include <gtkmm/stylecontext.h>
@@ -27,51 +28,7 @@ Glib::RefPtr<App> App::create() {
     return Glib::make_refptr_for_instance(new App());
 }
 
-App::App() : Gtk::Application("io.github.scott8420.Huipad") {
-    // ── THE QUICK-SETTINGS-TILE STONE (docs/quick-settings-tile.md) ─────────
-    // Two app actions are the whole contract with the outside:
-    //   app.receive-text(s)    the tile's line, clipboard or selection
-    //   app.receive-clipboard  read the clipboard here (desktop-entry action)
-    // The tile calls them over D-Bus (org.freedesktop.Application.ActivateAction);
-    // a closed app is STARTED by D-Bus first (the .service file
-    // install-desktop.sh writes), then the action arrives. The command-line
-    // options below are the same two actions by another door.
-    add_main_option_entry(Gio::Application::OptionType::STRING, "send", 's',
-                          "Hand TEXT to Huipad (what the tile does)", "TEXT");
-    add_main_option_entry(Gio::Application::OptionType::BOOL, "send-clipboard", '\0',
-                          "Hand the clipboard's text to Huipad");
-    signal_handle_local_options().connect(sigc::mem_fun(*this, &App::on_local_options), false);
-
-    add_action_with_parameter("receive-text", Glib::Variant<Glib::ustring>::variant_type(),
-        [this](const Glib::VariantBase& v) {
-            ensure_shell().receive_text(
-                Glib::VariantBase::cast_dynamic<Glib::Variant<Glib::ustring>>(v).get());
-        });
-    add_action("receive-clipboard", [this]() { ensure_shell().receive_clipboard(); });
-}
-
-// --send / --send-clipboard: register (which finds a running Huipad if there is
-// one -- is_remote()), fire the action there or here, then carry on so
-// activate presents the window. A plain launch returns -1 untouched.
-int App::on_local_options(const Glib::RefPtr<Glib::VariantDict>& o) {
-    Glib::ustring text;
-    bool clip = false;
-    const bool has_text = o->lookup_value("send", text);
-    o->lookup_value("send-clipboard", clip);
-    if (!has_text && !clip) return -1;
-    try {
-        register_application();
-    } catch (const Glib::Error& e) {
-        if (auto lg = log::get(log::Area::App)) lg->error("register failed: {}", e.what());
-        return 1;
-    }
-    if (auto lg = log::get(log::Area::App))
-        lg->info("{} {}", has_text ? "--send" : "--send-clipboard",
-                 is_remote() ? "-> the running Huipad" : "(this Huipad)");
-    if (has_text) activate_action("receive-text", Glib::Variant<Glib::ustring>::create(text));
-    else          activate_action("receive-clipboard");
-    return -1;
-}
+App::App() : Gtk::Application("io.github.scott8420.Huipad") {}
 
 // The SHORTCUT-REGISTRY paradigm's other consumer. Accelerators are an
 // application-scope concern (they survive window construction order), so they
@@ -93,10 +50,8 @@ void App::on_activate() {
     ensure_shell().present();
 }
 
-// One window, ever. Before the tile stone, every activate built a new Shell --
-// harmless from the app grid, wrong once D-Bus can activate a running Huipad
-// (each tile send would have opened another window). A closed window comes
-// back: it left the application on close, so it is re-added.
+// One window, ever: a second launch presents the one that is open. A closed
+// window comes back: it left the application on close, so it is re-added.
 Shell& App::ensure_shell() {
     if (m_shell) {
         if (!m_shell->get_application()) add_window(*m_shell);
@@ -116,7 +71,7 @@ Shell& App::ensure_shell() {
     // instead of a light and a dark PNG.
     appearance::follow_system();
 
-    // The app stylesheet (Css.hpp): the drawer tabs' hover-reveal, the panels.
+    // The app stylesheet (Css.hpp): the drawn keypad and the profile list.
     // APPLICATION priority so our named classes beat the theme's defaults.
     if (auto display = Gdk::Display::get_default()) {
         auto css = Gtk::CssProvider::create();
@@ -134,6 +89,9 @@ Shell& App::ensure_shell() {
         auto icons = Gtk::IconTheme::get_for_display(display);
         icons->add_resource_path("/io/github/scott8420/Huipad/icons");
     }
+    // Rouster's dark skin + tints (resources/look.css, in the bundle just
+    // registered). HUIPAD_LOOK=0 turns it off.
+    look::install();
 
     m_shell = new Shell();       // lifetime owned by the application
     add_window(*m_shell);

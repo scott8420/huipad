@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
 # install.sh -- install Huipad for this user: the app, its desktop entry and
-# D-Bus service, and the quick-settings tile. No root; all under ~/.local.
+# D-Bus service, the keypad daemon and the focus extension. No root; all under ~/.local.
 # (Fowler's shape.)
 #
 #   ~/.local/lib/huipad/huipad   the binary
@@ -10,14 +10,14 @@
 #                                (logs: journalctl --user -u huipadd -f)
 #   ~/.local/bin/huipad         a link to it, for the command line
 #   ~/.local/share/...         desktop entry, D-Bus service, icons (install-desktop.sh)
-#   ~/.local/share/gnome-shell/extensions/huipad-tile@...   the tile (install-extension.sh)
+#   ~/.local/share/gnome-shell/extensions/huipad-tile@...   the focus extension (install-extension.sh)
 #
 # Builds first (./build.sh is incremental). Re-run after pulling changes.
 # Safe while Huipad runs: the binary is replaced, not overwritten; quit and
-# reopen Huipad to use the new one. A new tile needs a log out / in.
+# reopen Huipad to use the new one. An extension change needs a log out / in.
 #
-# ./install.sh --uninstall  takes all of it out. Recents stay
-# (~/.local/share/huipad).
+# ./install.sh --uninstall  takes all of it out. The keymap stays
+# (~/.config/huipad/keymap.json).
 # ─────────────────────────────────────────────────────────────────────────────
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")"

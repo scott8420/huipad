@@ -257,3 +257,18 @@ window.look.tint-emerald button.act {
   background-image: linear-gradient(160deg, #6ee7b7 0%, #059669 100%);
   box-shadow: 0 6px 22px rgba(52,211,153,0.35);
 }
+
+/* s006: the profile dots in the sidebar, one per tint (same names). */
+window.look .dot-magenta { background-color: #e84ca6; }
+window.look .dot-green   { background-color: #4ade80; }
+window.look .dot-orange  { background-color: #fb923c; }
+window.look .dot-sky     { background-color: #38bdf8; }
+window.look .dot-rose    { background-color: #fb7185; }
+window.look .dot-amber   { background-color: #fbbf24; }
+window.look .dot-violet  { background-color: #a78bfa; }
+window.look .dot-lime    { background-color: #a3e635; }
+window.look .dot-teal    { background-color: #2dd4bf; }
+window.look .dot-indigo  { background-color: #818cf8; }
+window.look .dot-slate   { background-color: #94a3b8; }
+window.look .dot-emerald { background-color: #34d399; }
+window.look .sidebar-pane row.profile-row { padding: 8px 14px; }

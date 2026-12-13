@@ -111,24 +111,11 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         {"Diagnostics", "win.dump-registry", {"<Ctrl>d"}, "",
          "Dump the widget registry to the log"},
 
-        // ── Drawers ───────────────────────────────────────────────────────────
-        {"Drawers", "win.toggle-left-drawer",  {"F9"},        "", "Hints drawer (left) -- open / close"},
-        {"Drawers", "win.toggle-right-drawer", {"<Shift>F9"}, "", "Report drawer (right) -- open / close"},
-        // Doc-only: Esc is heard by the window, and only while a drawer is open.
-        {"Drawers", "", {}, "Esc", "Close the open drawer"},
-
         // ── Edit (s046) ───────────────────────────────────────────────────────
         // Doc-only ON PURPOSE: an accelerator would take Ctrl+Z from every text
         // box. The window hears these instead (Shell_bindings.cpp).
         {"Edit", "", {}, "Ctrl+Z", "Undo -- anywhere but a text box (which keeps its own)"},
         {"Edit", "", {}, "Ctrl+Shift+Z  /  Ctrl+Y", "Redo"},
-
-        // ── File (s002: the document-lifecycle stone) ─────────────────────────
-        {"File", "win.new",     {"<Ctrl>n"},        "", "New document"},
-        {"File", "win.open",    {"<Ctrl>o"},        "", "Open a document"},
-        {"File", "win.save",    {"<Ctrl>s"},        "", "Save"},
-        {"File", "win.save-as", {"<Ctrl><Shift>s"}, "", "Save as"},
-        {"File", "win.close",   {"<Ctrl>w"},        "", "Close the document (the window stays)"},
 
         // ── General ───────────────────────────────────────────────────────────
         {"General", "win.shortcuts",     {"<Ctrl>question", "<Ctrl>slash"}, "",
@@ -136,9 +123,10 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         {"General", "win.about",         {"F1"}, "", "About Huipad"},
         {"General", "win.quit",          {"<Ctrl>q"}, "", "Quit"},
 
-        // ── Mouse ─────────────────────────────────────────────────────────────
-        // Doc-only: a gesture is not a GAction, but the reader still needs it.
-        {"Mouse", "", {}, "Click a recent", "Open that document"},
+        // ── Keypad (s006) ─────────────────────────────────────────────────────
+        // Doc-only: gestures on the page.
+        {"Keypad", "", {}, "Click a key", "Edit what it does in the profile on the left"},
+        {"Keypad", "", {}, "Record, then a shortcut", "Set the key to that shortcut (Esc cancels)"},
 
     };
     return kReg;

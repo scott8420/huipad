@@ -1,254 +1,30 @@
-// Huipad Tile -- a tile in GNOME's quick settings panel: type or paste a line,
-// press Enter, and Huipad comes up with it. The QUICK-SETTINGS-TILE stone,
-// distilled from jot's capture tile and Fowler's check tile.
-// (docs/quick-settings-tile.md)
+// Huipad focus -- tells huipadd which app has focus, so the keypad's app
+// profiles switch by themselves (s004, M3).
 //
-// The tile does no work of the app's. It hands the text over D-Bus:
-//   org.freedesktop.Application.ActivateAction("receive-text", [text])
-// -- the same app action `huipad --send TEXT` uses, so the tile and the command
-// line can't disagree. Huipad closed -> D-Bus starts it (the service file
-// install-desktop.sh writes), then delivers the text.
+// Wayland gives normal programs no way to see the focused window; the shell
+// can. On every focus change this writes the window's app ids (lib.js
+// focusText: desktop id, Flatpak id, GTK id, window class -- one per line) to
+// $XDG_RUNTIME_DIR/huipad/focus, which huipadd watches. Disabled (or logged
+// out) -> the file is emptied and huipadd falls back to the System profile.
 //
-// The shell reads the clipboard / selection itself (St.Clipboard), so nothing
-// depends on Huipad having focus. Then the shell raises Huipad's window: a
-// window raised from the shell isn't held back by focus-stealing prevention.
+// s007: HINT. A key or the dial button can switch profile by hand; huipadd
+// then writes the profile's name to $XDG_RUNTIME_DIR/huipad/hint (name, then
+// a counter so the same name twice still shows). This shows it the way GNOME
+// shows volume / brightness: an OSD in the middle of the screen.
 //
-// FOCUS (s004, M3): the same extension also tells huipadd which app has focus,
-// so the keypad's app profiles switch by themselves. Wayland gives normal
-// programs no way to see the focused window; the shell can. On every focus
-// change it writes the window's app ids (lib.js focusText: desktop id, Flatpak
-// id, GTK id, window class -- one per line) to $XDG_RUNTIME_DIR/huipad/focus,
-// which huipadd watches. Disabled (or logged out) -> the file is emptied and
-// huipadd falls back to the System profile.
-//
-// RENAMING for a seeded app: APP_ID, OBJECT_PATH, APP_NAME, ACTION, ICON and the
-// labels below; the folder + metadata.json uuid; the css class prefix.
+// s006: the old quick-settings "send text" tile (a Cairn demo) is gone. The
+// folder keeps its name so an installed copy is replaced, not doubled. A tile
+// may come back later as a profile switcher.
 
-import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
-import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-import {sendRequest, focusText} from './lib.js';
-
-const APP_ID = 'io.github.scott8420.Huipad';
-const OBJECT_PATH = '/io/github/scott8420/Huipad';
-const APP_NAME = 'Huipad';
-const ACTION = 'receive-text';          // App.cpp: add_action_with_parameter
-const ICON = 'huipad-logo-symbolic.svg'; // copied in by install-extension.sh
-const HINT = 'Enter sends it. Esc closes.';
-
-function theApp() {
-    return Shell.AppSystem.get_default().lookup_app(`${APP_ID}.desktop`);
-}
-
-// The app's window: through the app (desktop entry), else by its app id.
-function theWindow() {
-    const app = theApp();
-    const wins = app ? app.get_windows() : [];
-    if (wins.length > 0)
-        return wins[0];
-    for (const actor of global.get_window_actors()) {
-        const w = actor.get_meta_window();
-        if (w && (w.get_gtk_application_id?.() === APP_ID || w.get_wm_class() === APP_ID))
-            return w;
-    }
-    return null;
-}
-
-const HuipadTileToggle = GObject.registerClass(
-class HuipadTileToggle extends QuickSettings.QuickMenuToggle {
-    constructor(extension) {
-        const gicon = Gio.icon_new_for_string(
-            `${extension.path}/icons/${ICON}`);
-        super({
-            title: APP_NAME,
-            subtitle: 'Send',
-            gicon,
-            toggleMode: false,
-        });
-
-        this._busy = false;
-        this._clearId = 0;
-        this._raiseId = 0;
-
-        this.menu.setHeader(gicon, APP_NAME, 'Send text');
-
-        // ── the line ───────────────────────────────────────────────────────
-        const lineItem = new PopupMenu.PopupBaseMenuItem({
-            reactive: false,
-            can_focus: false,
-            style_class: 'huipad-tile-item',
-        });
-        this._entry = new St.Entry({
-            hint_text: 'Type or paste here…',
-            can_focus: true,
-            x_expand: true,
-            style_class: 'huipad-tile-entry',
-        });
-        this._entry.clutter_text.connect('activate', () => this._fromLine());
-        lineItem.add_child(this._entry);
-        this.menu.addMenuItem(lineItem);
-
-        // ── what happened ──────────────────────────────────────────────────
-        this._status = new St.Label({
-            text: HINT,
-            style_class: 'huipad-tile-status',
-            x_expand: true,
-        });
-        const statusItem = new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false});
-        statusItem.add_child(this._status);
-        this.menu.addMenuItem(statusItem);
-
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
-        // ── without pasting ────────────────────────────────────────────────
-        this.menu.addAction('Send clipboard',
-            () => this._fromClipboard(St.ClipboardType.CLIPBOARD, 'clipboard'));
-        this.menu.addAction('Send selected text',
-            () => this._fromClipboard(St.ClipboardType.PRIMARY, 'selection'));
-        this.menu.addAction(`Open ${APP_NAME}`, () => this._openApp());
-
-        // The tile's body opens the line too: there is nothing to toggle.
-        this.connect('clicked', () => this.menu.open());
-
-        // The cursor is in the line whenever the menu opens.
-        this.menu.connect('open-state-changed', (_menu, open) => {
-            if (!open)
-                return;
-            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                this._entry.grab_key_focus();
-                return GLib.SOURCE_REMOVE;
-            });
-        });
-    }
-
-    _say(text, error = false) {
-        this._status.text = text;
-        if (error)
-            this._status.add_style_class_name('huipad-tile-error');
-        else
-            this._status.remove_style_class_name('huipad-tile-error');
-        if (this._clearId)
-            GLib.source_remove(this._clearId);
-        this._clearId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 6, () => {
-            this._clearId = 0;
-            this._sayQuiet(HINT);
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _sayQuiet(text) {
-        this._status.text = text;
-        this._status.remove_style_class_name('huipad-tile-error');
-    }
-
-    _fromLine() {
-        this._send(sendRequest(this._entry.get_text(), 'line'), true);
-    }
-
-    _fromClipboard(type, where) {
-        St.Clipboard.get_default().get_text(type, (_clip, text) => {
-            this._send(sendRequest(text, where), false);
-        });
-    }
-
-    // req: {text} | {error} | {} (nothing). fromLine: clear the line once the app took it.
-    _send(req, fromLine) {
-        if (this._busy)
-            return;
-        if (req.error) {
-            this._say(req.error, true);
-            return;
-        }
-        if (!req.text)
-            return;
-
-        this._busy = true;
-        this._entry.reactive = false;
-        this._say(`Sending to ${APP_NAME}…`);
-        Gio.DBus.session.call(
-            APP_ID, OBJECT_PATH, 'org.freedesktop.Application', 'ActivateAction',
-            new GLib.Variant('(sava{sv})', [ACTION, [new GLib.Variant('s', req.text)], {}]),
-            null, Gio.DBusCallFlags.NONE, 30000, null,
-            (conn, res) => {
-                let error = null;
-                try {
-                    conn.call_finish(res);
-                } catch (e) {
-                    error = e;
-                }
-                this._busy = false;
-                this._entry.reactive = true;
-                if (error) {
-                    const unknown = Gio.DBusError.is_remote_error(error) &&
-                        Gio.DBusError.get_remote_error(error) ===
-                        'org.freedesktop.DBus.Error.ServiceUnknown';
-                    this._say(unknown ? `${APP_NAME} is not installed -- run ./install.sh`
-                        : `${APP_NAME} didn't take it: ${error.message}`, true);
-                    console.log(`huipad-tile: failed -- ${error.message}`);
-                    return;
-                }
-                if (fromLine)
-                    this._entry.set_text('');
-                console.log(`huipad-tile: sent ${req.text.length} chars`);
-                Main.panel.closeQuickSettings?.();
-                this.menu.close();
-                this._raise(40);   // the app may be starting: look for ~6 s
-            });
-    }
-
-    // Bring the app's window to the front from the shell. An app that was just
-    // started by D-Bus has no window yet, so look again for a while.
-    _raise(tries) {
-        if (this._raiseId) {
-            GLib.source_remove(this._raiseId);
-            this._raiseId = 0;
-        }
-        const win = theWindow();
-        if (win) {
-            Main.activateWindow(win);
-            return;
-        }
-        if (tries <= 0) {
-            console.log(`huipad-tile: no ${APP_NAME} window to raise`);
-            return;
-        }
-        this._raiseId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
-            this._raiseId = 0;
-            this._raise(tries - 1);
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _openApp() {
-        const app = theApp();
-        if (!app) {
-            this._say(`${APP_NAME} is not installed -- run ./install.sh`, true);
-            return;
-        }
-        app.activate();
-        Main.panel.closeQuickSettings?.();
-    }
-
-    destroy() {
-        if (this._clearId) {
-            GLib.source_remove(this._clearId);
-            this._clearId = 0;
-        }
-        if (this._raiseId) {
-            GLib.source_remove(this._raiseId);
-            this._raiseId = 0;
-        }
-        super.destroy();
-    }
-});
+import {focusText, hintLabel} from './lib.js';
 
 // ── Focus -> huipadd ─────────────────────────────────────────────────────────
 class FocusWatcher {
@@ -319,31 +95,77 @@ class FocusWatcher {
     }
 }
 
-const HuipadTileIndicator = GObject.registerClass(
-class HuipadTileIndicator extends QuickSettings.SystemIndicator {
-    constructor(extension) {
-        super();
-        this.quickSettingsItems.push(new HuipadTileToggle(extension));
+// ── huipadd -> the screen: a profile switched by hand ───────────────────────
+class HintWatcher {
+    constructor(iconPath) {
+        this._file = Gio.File.new_for_path(
+            GLib.build_filenamev([GLib.get_user_runtime_dir(), 'huipad', 'hint']));
+        this._icon = GLib.file_test(iconPath, GLib.FileTest.EXISTS)
+            ? Gio.icon_new_for_string(iconPath)
+            : new Gio.ThemedIcon({name: 'input-keyboard-symbolic'});
+        this._monitor = null;
+        this._id = 0;
     }
 
-    destroy() {
-        this.quickSettingsItems.forEach(item => item.destroy());
-        super.destroy();
+    start() {
+        // Watch the folder: huipadd writes beside and renames over.
+        const dir = this._file.get_parent();
+        try {
+            dir.make_directory_with_parents(null);
+        } catch (e) {
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
+                console.log(`huipad: hint dir: ${e.message}`);
+        }
+        this._monitor = dir.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        this._id = this._monitor.connect('changed', (_m, file, other, event) => {
+            const named = f => f && f.get_basename() === 'hint';
+            if ((event === Gio.FileMonitorEvent.RENAMED || event === Gio.FileMonitorEvent.MOVED_IN) && named(other) ||
+                (event === Gio.FileMonitorEvent.CHANGES_DONE_HINT || event === Gio.FileMonitorEvent.CREATED) && named(file))
+                this._show();
+        });
     }
-});
 
-export default class HuipadTileExtension extends Extension {
+    stop() {
+        if (this._monitor) {
+            this._monitor.disconnect(this._id);
+            this._monitor.cancel();
+        }
+        this._monitor = null;
+    }
+
+    _show() {
+        this._file.load_contents_async(null, (file, res) => {
+            let text = '';
+            try {
+                const [, bytes] = file.load_contents_finish(res);
+                text = new TextDecoder().decode(bytes);
+            } catch (e) {
+                return;
+            }
+            const label = hintLabel(text);
+            if (!label)
+                return;
+            const osd = Main.osdWindowManager;
+            if (osd.showAll)                 // GNOME 46+
+                osd.showAll(this._icon, label, null, null);
+            else                             // GNOME 45
+                osd.show(-1, this._icon, label, null, null);
+        });
+    }
+}
+
+export default class HuipadFocusExtension extends Extension {
     enable() {
-        this._indicator = new HuipadTileIndicator(this);
-        Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
         this._focus = new FocusWatcher();
         this._focus.start();
+        this._hint = new HintWatcher(`${this.path}/icons/huipad-logo-symbolic.svg`);
+        this._hint.start();
     }
 
     disable() {
         this._focus?.stop();
         this._focus = null;
-        this._indicator?.destroy();
-        this._indicator = null;
+        this._hint?.stop();
+        this._hint = null;
     }
 }

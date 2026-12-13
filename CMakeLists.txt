@@ -17,31 +17,23 @@ find_package(spdlog REQUIRED)
 # model/ fails to compile, so the seam is enforced by the build graph and the
 # core stays headless-testable. (docs/two-layer-seam.md.)
 add_library(huipad_model STATIC
-    src/model/Recents.cpp
-    src/model/TextMap.cpp
     # The SHORTCUT-REGISTRY paradigm: one list, two consumers (App wires accels
-    # from it, ShortcutsDialog renders from it) so a key and its advertised row
-    # can't drift. GTK-free, so it lives in core and the selftest guards it
-    # headless -- a pure test proves no two chords collide.
+    # from it, ShortcutsDialog renders from it). The selftest proves no collisions.
     src/model/Shortcuts.cpp
-    # The UNDO paradigm (s046): model/Undo.hpp is the journal (header-only, a
-    # template over the app's store); Stones is the demo model + its verbs +
-    # the verb table the selftest gate walks. docs/undo.md.
+    # The UNDO paradigm (s046): model/Undo.hpp is the journal (header-only);
+    # Stones is the fixture the selftest drives it with. docs/undo.md.
     src/model/Stones.cpp
-    # The QUICK-SETTINGS-TILE stone: the app side of what the tile sends --
-    # cleaned and capped on arrival, the C++ twin of the tile's lib.js.
-    # docs/quick-settings-tile.md.
-    src/model/TileText.cpp
-    # The DOCUMENT-LIFECYCLE stone (s002): open / untitled / dirty, the title,
-    # which commands need a document, the demo's text read + write.
-    # docs/document-lifecycle.md.
-    src/model/Document.cpp
+    # The look (Rouster's skin): the tint names, linted against look.css.
+    src/model/Look.cpp
     # The KD100 (s002): report decoder, bit -> control table, sysfs discovery,
     # Dial evdev meaning. The only device-specific file. docs/kd100-protocol.md.
     src/model/Kd100.cpp
     # Context-sensitive keymap (s003): a System profile + per-app profiles that
     # override it; chords -> evdev codes; the JSON the app writes. Uses json.hpp.
     src/model/Keymap.cpp
+    # The keypad page's model (s005): the keymap as an undo store + its verbs.
+    src/model/KeymapStore.cpp
+    src/model/WindowState.cpp
 )
 target_include_directories(huipad_model PUBLIC include)
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
@@ -51,6 +43,8 @@ target_include_directories(huipad_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/thir
 # ── Headless selftest -- exercises the core with no display ────────────────────
 add_executable(huipad_selftest src/selftest.cpp)
 target_link_libraries(huipad_selftest PRIVATE huipad_model)
+# The selftest lints resources/look.css (tints vs model::look::tints()).
+target_compile_definitions(huipad_selftest PRIVATE HUIPAD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 # ── huipadd -- the keypad daemon (s002, M1: read) ─────────────────────────────
 # GTK-free by design: links huipad_model + spdlog only, so it runs with the app
@@ -71,7 +65,8 @@ find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
 set(HUIPAD_GRESOURCE_XML "${CMAKE_CURRENT_SOURCE_DIR}/resources/huipad.gresource.xml")
 set(HUIPAD_RESOURCES_C   "${CMAKE_CURRENT_BINARY_DIR}/huipad-resources.c")
 file(GLOB HUIPAD_RESOURCE_FILES
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg"
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css")
 add_custom_command(
     OUTPUT  "${HUIPAD_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"
@@ -100,8 +95,10 @@ add_executable(huipad
     src/Shell_bindings.cpp
     src/Shell_handlers.cpp
     src/Shell_helpers.cpp
-    # s002: what the document area shows while no document is open.
-    src/WelcomePage.cpp
+    src/Look.cpp
+    # s005: the keypad page (M4) -- the drawn KD100 + the per-key editor.
+    src/KeypadPage.cpp
+    src/AppPicker.cpp
     src/AboutWindow.cpp
     src/ShortcutsDialog.cpp
     src/Registry.cpp

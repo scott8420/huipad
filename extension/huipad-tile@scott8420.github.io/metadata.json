@@ -1,8 +1,8 @@
 {
   "uuid": "huipad-tile@scott8420.github.io",
-  "name": "Huipad Tile",
-  "description": "A Huipad tile in quick settings: type or paste a line, press Enter, and Huipad comes up with it. Also sends the clipboard or the selected text. Tells the huipad keypad daemon which app has focus, so its per-app profiles switch by themselves.",
+  "name": "Huipad Focus",
+  "description": "Tells the huipad keypad daemon which app has focus, so its per-app profiles switch by themselves, and shows a profile switched by hand on screen.",
   "shell-version": ["45", "46", "47", "48", "49", "50"],
   "url": "https://github.com/scott8420/huipad",
-  "version": 1
+  "version": 3
 }
