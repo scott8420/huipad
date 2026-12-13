@@ -122,7 +122,7 @@ std::string chord_from(bool ctrl, bool shift, bool alt, bool super, int code);
 
 // ── The drawn KD100 (Scott's keypad, s004) ──────────────────────────────────
 // The key grid, 4 x 5 (the dial is drawn on its own, above). Keys 1-15 in
-// reading order (assumed), 17 the tall key, 18 the wide key, 16 the small
+// reading order (confirmed on the pad by Scott, s013), 17 the tall key, 18 the wide key, 16 the small
 // bottom key (pressed s004).
 struct Cell { std::string control; int col, row, cols, rows; };
 const std::vector<Cell>& keypad_layout();
