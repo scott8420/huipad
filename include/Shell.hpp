@@ -70,7 +70,8 @@ private:
     void restore_size();                         // category: glue: window.json -> default size / maximized
     bool on_close();                             // category: handler: save the size, then close
     void watch_daemon();                         // category: glue: huipadd's active / hint files (s007)
-    void read_active(bool follow);               // category: helper: mark the live profile; follow a hand switch
+    void read_active(bool follow);
+    void read_press();   // s011: the live pad               // category: helper: mark the live profile; follow a hand switch
 
     widgets::Button     m_logo_button;   // frameless brand mark; opens About
     widgets::MenuButton m_menu_button;

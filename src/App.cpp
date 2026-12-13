@@ -89,6 +89,9 @@ Shell& App::ensure_shell() {
         auto icons = Gtk::IconTheme::get_for_display(display);
         icons->add_resource_path("/io/github/scott8420/Huipad/icons");
     }
+    // The colour logo (io.github.scott8420.Huipad.svg, same bundle) for every
+    // window: the About page, the dock and alt-tab when no .desktop icon is found.
+    Gtk::Window::set_default_icon_name("io.github.scott8420.Huipad");
     // Rouster's dark skin + tints (resources/look.css, in the bundle just
     // registered). HUIPAD_LOOK=0 turns it off.
     look::install();

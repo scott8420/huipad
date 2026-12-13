@@ -30,6 +30,12 @@
 //                                         by hand (s007): the profile's name,
 //                                         then a counter; the extension shows
 //                                         it on screen
+//   (s011: while Huipad itself has focus, keys only reach the press file --
+//    the app selects them to edit -- except a profile switch)
+//   $XDG_RUNTIME_DIR/huipad/press         every key press / dial step (s011):
+//                                         the control, then a counter; the app
+//                                         lights it on the drawn pad (also
+//                                         with --listen and --dry-run)
 //   $XDG_RUNTIME_DIR/huipad/active        the profile in charge now, then
 //                                         "pinned" or "auto" (s007); the app
 //                                         marks it and follows a hand switch
@@ -37,6 +43,12 @@
 // Unplug and replug is handled: a vanished node closes everything and the
 // daemon goes back to looking every 2 s.
 
+#ifndef HUIPAD_VERSION
+#define HUIPAD_VERSION "dev"
+#endif
+#ifndef HUIPAD_SESSION
+#define HUIPAD_SESSION "dev"
+#endif
 #include "Log.hpp"
 #include "model/Kd100.hpp"
 #include "model/Keymap.hpp"
@@ -214,6 +226,17 @@ struct Context {
         fs::rename(tmp, f, ec);
     }
 
+    // Every press and dial step, for the app's live pad (s011).
+    unsigned presses = 0;
+    void press(std::string_view control) {
+        std::error_code ec;
+        const fs::path dir = runtime_dir();
+        fs::create_directories(dir, ec);
+        const fs::path f = dir / "press", tmp = dir / "press.tmp";
+        { std::ofstream(tmp) << km::press_text(control, ++presses); }
+        fs::rename(tmp, f, ec);
+    }
+
     // A "profile" action: pin / cycle / back to Auto, and tell the screen.
     void switch_profile(const std::string& target) {
         pinned = km::next_pin(keymap, pinned, target);
@@ -352,11 +375,13 @@ public:
             }
             return;
         }
+        ctx_.press(key);
         const km::Action* a = ctx_.resolve(key);
         if (!a) { L()->info("{} -> (unbound){}", key, app_note()); return; }
         L()->info("{} -> {}{}", key, describe(*a), app_note());
         if (g_listen_only) return;   // the dongle: log only (s008)
         if (a->kind == km::Action::Kind::Profile) { ctx_.switch_profile(a->profile); return; }
+        if (km::is_huipad_focus(ctx_.app())) return;   // s011: the app picks the key to edit, nothing is sent
         if (g_opt.dry_run) return;
         switch (a->kind) {
             case km::Action::Kind::Keys:    out_.keys(a->codes, true); held_[id] = a->codes; break;
@@ -368,11 +393,13 @@ public:
 
     void dial(int step) {
         const std::string_view key = step > 0 ? km::kDialCw : km::kDialCcw;
+        ctx_.press(key);
         const km::Action* a = ctx_.resolve(key);
         if (!a) { L()->info("{} -> (unbound){}", key, app_note()); return; }
         L()->info("{} -> {}{}", key, describe(*a), app_note());
         if (g_listen_only) return;   // the dongle: log only (s008)
         if (a->kind == km::Action::Kind::Profile) { ctx_.switch_profile(a->profile); return; }
+        if (km::is_huipad_focus(ctx_.app())) return;   // s011: the app picks the key to edit, nothing is sent
         if (g_opt.dry_run) return;
         switch (a->kind) {
             case km::Action::Kind::Keys:    out_.keys(a->codes, true); out_.keys(a->codes, false); break;
@@ -389,6 +416,11 @@ public:
 
 private:
     static std::string describe(const km::Action& a) {
+        if (!a.label.empty()) {   // s013: "keys b (Brush)"
+            km::Action bare = a;
+            bare.label.clear();
+            return describe(bare) + " (" + a.label + ")";
+        }
         switch (a.kind) {
             case km::Action::Kind::Keys:    return "keys " + a.keys;
             case km::Action::Kind::Wheel:   return "wheel " + std::to_string(a.wheel);
@@ -544,7 +576,7 @@ int main(int argc, char** argv) {
     sigaction(SIGTERM, &sa, nullptr);
     signal(SIGPIPE, SIG_IGN);
 
-    L()->info("huipadd M2 (act){}{} -- Ctrl+C to stop", g_opt.dry_run ? ", dry run" : "",
+    L()->info("huipadd " HUIPAD_VERSION " (" HUIPAD_SESSION "){}{} -- Ctrl+C to stop", g_opt.dry_run ? ", dry run" : "",
               g_opt.app.empty() ? "" : ", app fixed to " + g_opt.app);
 
     Context ctx;

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Huipad app icon (s009): the KD100 seen from above: the dial with its
+       button, and the keys in the colours the starter keymap gives them. -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a2a6e"/>
+      <stop offset="1" stop-color="#1b1530"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff6fb5"/>
+      <stop offset="0.55" stop-color="#c43fd6"/>
+      <stop offset="1" stop-color="#7a3cf0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.7" cy="0.15" r="0.7">
+      <stop offset="0" stop-color="#e84ca6" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#e84ca6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- body, with a shadow under it -->
+  <rect x="18" y="10" width="92" height="112" rx="18" fill="#000" opacity="0.25"/>
+  <rect x="18" y="6" width="92" height="112" rx="18" fill="url(#body)"/>
+  <rect x="18" y="6" width="92" height="112" rx="18" fill="url(#glow)"/>
+  <rect x="18.75" y="6.75" width="90.5" height="110.5" rx="17.25" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="1.5"/>
+  <!-- the dial: ring + button -->
+  <circle cx="64" cy="34" r="20" fill="url(#ring)"/>
+  <circle cx="64" cy="34" r="20" fill="none" stroke="#fff" stroke-opacity="0.25" stroke-width="1"/>
+  <rect x="63" y="13.5" width="2" height="9" fill="#1b1530"/>
+  <rect x="63" y="45.5" width="2" height="9" fill="#1b1530"/>
+  <circle cx="64" cy="34" r="10.5" fill="#1b1530"/>
+  <circle cx="64" cy="34" r="8.5" fill="#3b82f6"/>
+  <ellipse cx="62" cy="31.5" rx="4" ry="2.5" fill="#fff" opacity="0.35"/>
+  <!-- keys: the top rows, then the wide key and two more -->
+  <g>
+    <rect x="28" y="62" width="15" height="13" rx="3.5" fill="#f43f5e"/>
+    <rect x="47" y="62" width="15" height="13" rx="3.5" fill="#f43f5e"/>
+    <rect x="66" y="62" width="15" height="13" rx="3.5" fill="#8b5cf6"/>
+    <rect x="85" y="62" width="15" height="13" rx="3.5" fill="#8b5cf6"/>
+    <rect x="28" y="79" width="15" height="13" rx="3.5" fill="#0ea5e9"/>
+    <rect x="47" y="79" width="15" height="13" rx="3.5" fill="#0ea5e9"/>
+    <rect x="66" y="79" width="15" height="13" rx="3.5" fill="#f59e0b"/>
+    <rect x="85" y="79" width="15" height="13" rx="3.5" fill="#f59e0b"/>
+    <rect x="28" y="96" width="34" height="13" rx="3.5" fill="#f43f5e"/>
+    <rect x="66" y="96" width="15" height="13" rx="3.5" fill="#10b981"/>
+    <rect x="85" y="96" width="15" height="13" rx="3.5" fill="#10b981"/>
+  </g>
+</svg>

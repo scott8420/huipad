@@ -109,13 +109,24 @@ void Shell::watch_daemon() {  // glue
         m_daemon_watch->signal_changed().connect(
             [this](const Glib::RefPtr<Gio::File>& f, const Glib::RefPtr<Gio::File>& other, Gio::FileMonitor::Event) {
                 const auto named = [](const Glib::RefPtr<Gio::File>& x, const char* n) { return x && x->get_basename() == n; };
-                if (named(f, "hint") || named(other, "hint")) read_active(true);
+                if (named(f, "press") || named(other, "press")) read_press();
+                else if (named(f, "hint") || named(other, "hint")) read_active(true);
                 else if (named(f, "active") || named(other, "active")) read_active(false);
             });
     } catch (const Glib::Error& e) {
         if (auto lg = log::get(log::Area::App)) lg->warn("can't watch huipadd's runtime files: {}", e.what());
     }
     read_active(false);
+}
+
+// s011: a key pressed on the pad lights up on the drawing.
+void Shell::read_press() {  // helper
+    std::string text;
+    try {
+        text = Glib::file_get_contents(Glib::build_filename(Glib::get_user_runtime_dir(), "huipad", "press"));
+    } catch (const Glib::Error&) { return; }
+    const std::string control = model::keymap::press_control(text);
+    if (!control.empty()) m_keypad.flash(control);
 }
 
 void Shell::read_active(bool follow) {  // helper

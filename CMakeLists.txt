@@ -66,7 +66,8 @@ set(HUIPAD_GRESOURCE_XML "${CMAKE_CURRENT_SOURCE_DIR}/resources/huipad.gresource
 set(HUIPAD_RESOURCES_C   "${CMAKE_CURRENT_BINARY_DIR}/huipad-resources.c")
 file(GLOB HUIPAD_RESOURCE_FILES
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg"
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
+     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 add_custom_command(
     OUTPUT  "${HUIPAD_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"
@@ -108,3 +109,8 @@ target_include_directories(huipad PRIVATE include ${GTKMM_INCLUDE_DIRS})
 target_link_libraries(huipad     PRIVATE ${GTKMM_LIBRARIES} huipad_model spdlog::spdlog)
 target_link_directories(huipad   PRIVATE ${GTKMM_LIBRARY_DIRS})
 target_compile_options(huipad    PRIVATE ${GTKMM_CFLAGS_OTHER})
+# The session this tree is from (bump with each sNNN zip): shown in About ->
+# System and huipadd's first log line, so a run says which build it is.
+set(HUIPAD_SESSION "s013_key_names")
+target_compile_definitions(huipad PRIVATE HUIPAD_VERSION="${PROJECT_VERSION}" HUIPAD_SESSION="${HUIPAD_SESSION}")
+target_compile_definitions(huipadd PRIVATE HUIPAD_VERSION="${PROJECT_VERSION}" HUIPAD_SESSION="${HUIPAD_SESSION}")

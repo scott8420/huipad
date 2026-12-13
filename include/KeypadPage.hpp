@@ -13,6 +13,12 @@
 //     press it), a scroll, or a command -- or clears it (an app profile then
 //     falls back to System). It also colours the key: a swatch, any colour
 //     from the picker, or Reset back to the colour of what it does.
+//   * s010: the editor asks first what the key does (Shortcut / Switch
+//     profile / Scroll / Command) and shows only that. A key an app profile
+//     sets over System's own binding carries an "over System" mark. The page
+//     reloads when keymap.json is changed by something else.
+//   * s013: a key can have a name ("Brush") shown instead of its shortcut.
+//   * s011: a key pressed on the pad lights up here (huipadd's press file).
 //   * Every change is a verb through the undo journal (model/KeymapStore,
 //     the one door) and is saved to keymap.json at once; huipadd reloads it.
 #include "widgets/Widgets.hpp"
@@ -23,6 +29,9 @@
 #include <gtkmm/cssprovider.h>
 #include <gtkmm/drawingarea.h>
 #include <gtkmm/stringlist.h>
+#include <gtkmm/togglebutton.h>
+#include <giomm/filemonitor.h>
+#include <sigc++/connection.h>
 
 #include <array>
 #include <functional>
@@ -47,6 +56,7 @@ public:
     DialWheel();
     void set_zone(const std::string& control, Zone z);   // dial-ccw / dial-cw / dial-button
     std::function<void(const std::string&)> on_pick;      // a zone was clicked
+    void flash(const std::string& control);               // s011: pressed on the pad
 
     // Radii for a widget of this size (outer edge of the ring, the button).
     static void radii(int w, int h, double& inner, double& outer);
@@ -56,6 +66,8 @@ private:
     std::string zone_at(double x, double y) const;
     std::map<std::string, Zone> m_zones;
     std::string m_hover;
+    std::string m_flash;
+    sigc::connection m_flash_off;
 };
 
 class KeypadPage : public widgets::Box {
@@ -83,6 +95,10 @@ public:
     std::function<void()> on_journal_change;    // the Shell re-labels Undo / Redo
     std::function<void()> on_profiles_change;   // the list or the profile showing changed
 
+    // s011: a control pressed on the pad (huipadd's press file) lights up
+    // on the drawing for a moment, and the status line names it.
+    void flash(const std::string& control);
+
     // Where the file lives (the XDG resolution is the UI's side of the seam).
     static std::string keymap_path();
 
@@ -96,6 +112,9 @@ private:
     void paint_colors();                // the per-key colour CSS
     void queue_repaint();               // one repaint per idle, after the writes
     void select(const std::string& control);
+    void show_kind(int kind);           // s010: one editor section at a time
+    void watch_file();                  // s010: keymap.json changed outside the app
+    void on_file_changed();
     void show(const std::vector<std::string>& selection);   // profile + control of a step
     void save();                        // keymap.json, after every change
     void say(const std::string& text, bool error = false);
@@ -105,6 +124,7 @@ private:
     void on_apply_wheel();
     void on_apply_command();
     void on_apply_color(const std::string& hex);
+    void on_apply_label();
     void on_clear();
     void on_switch_pick();
     void on_rename();
@@ -145,6 +165,19 @@ private:
     Glib::RefPtr<Gtk::CssProvider> m_colors;      // button.kp-key.kpc-<control> { ... }
     std::string m_colors_text;
 
+    // s010: what the key does, picked first; only that kind's section shows.
+    // 0 Shortcut, 1 Switch profile, 2 Scroll, 3 Command. m_kind = the pick
+    // made for this key (-1: show the kind it has now).
+    std::array<Gtk::ToggleButton*, 4> m_kind_buttons{};
+    std::array<Gtk::Box*, 4>          m_kind_sections{};
+    int                               m_kind = -1;
+    std::map<std::string, Gtk::Label*> m_over;
+    std::map<std::string, sigc::connection> m_flash_off;   // control -> light off     // control -> "over System" mark
+
+    Glib::RefPtr<Gio::FileMonitor> m_watch;
+    sigc::connection               m_reload;       // debounce
+    std::string                    m_saved_text;   // what this page last wrote / read
+
     widgets::Box          m_editor;
     widgets::Label        m_title;
     widgets::Label        m_now;
@@ -156,6 +189,8 @@ private:
     widgets::DropDown     m_switch;          // s007: the key switches profile
     Glib::RefPtr<Gtk::StringList> m_switch_items;
     std::vector<std::string> m_switch_targets;   // parallel to m_switch_items; [0] = ""
+    widgets::Entry        m_label;           // s013: the key's name
+    widgets::Button       m_label_clear;
     widgets::Box          m_swatches;
     std::vector<std::pair<std::string, Gtk::Button*>> m_swatch_buttons;   // hex -> swatch
     Gtk::ColorDialogButton m_picker;

@@ -726,6 +726,36 @@ int main() {
             check("keypad: reset colour", km::verbs::set_color(f.j, f.s, "Krita", "key1", "") &&
                   f.s.binding(km::Store::id("Krita", "key1"))->color.empty());
         }
+        // Key names (s013).
+        {
+            Fix f;
+            check("label: name a bound key", km::verbs::set_label(f.j, f.s, "Krita", "key11", "  Zoom out ±  ") &&
+                  f.s.binding(km::Store::id("Krita", "key11"))->label == "Zoom out ±" &&
+                  f.j.undo_label() == "Name of Key 11 in Krita", f.j.undo_label());
+            check("label: the key face shows the name, else what it does",
+                  km::shown(*f.s.binding(km::Store::id("Krita", "key11"))) == "Zoom out ±" &&
+                  km::shown(*f.s.binding(km::Store::id("Krita", "key12"))) == "Save");
+            check("label: a new action keeps the name", km::verbs::set_keys(f.j, f.s, "Krita", "key11", "ctrl+minus") &&
+                  f.s.binding(km::Store::id("Krita", "key11"))->label == "Zoom out ±");
+            check("label: refused -- unbound key, two lines, too long, unchanged",
+                  !km::verbs::set_label(f.j, f.s, "Krita", "key18", "x") &&
+                  !km::verbs::set_label(f.j, f.s, "Krita", "key11", "a\nb") &&
+                  !km::verbs::set_label(f.j, f.s, "Krita", "key11", std::string(25, 'x')) &&
+                  km::verbs::set_label(f.j, f.s, "Krita", "key1", std::string(24, 'x')) &&
+                  !km::verbs::set_label(f.j, f.s, "Krita", "key11", "Zoom out ±"));
+            check("label: 24 characters, not bytes", km::valid_label("ÄÖÜäöüßéèêëàâîïôûùçñ←→↑↓"));
+            std::string e;
+            const auto back = km::parse(km::serialize(f.s.keymap()), e);
+            check("label: the name survives the file", back && back->resolve("key11", "krita")->label == "Zoom out ±", e);
+            check("label: a bad name in the file is named",
+                  !km::parse(R"({"profiles":[{"name":"S","bindings":{"key1":{"keys":"a","label":7}}}]})", e) &&
+                  e.find("label") != std::string::npos, e);
+            check("label: clear the name", km::verbs::set_label(f.j, f.s, "Krita", "key11", "") &&
+                  f.s.binding(km::Store::id("Krita", "key11"))->label.empty() && f.j.undo().done &&
+                  f.s.binding(km::Store::id("Krita", "key11"))->label == "Zoom out ±");
+            check("label: the starter names keys", km::defaults().resolve("key11", "")->label == "Redo" &&
+                  km::defaults().resolve("key13", "")->label.empty());
+        }
         {
             const auto d = km::defaults();
             bool ok = true;
@@ -802,6 +832,22 @@ int main() {
             check("switch: a pinned profile resolves like a focused one",
                   k.resolve_in(kr, "key3") == k.resolve("key3", "krita") &&
                   k.resolve_in(kr, "key13") == k.resolve("key13", "") && k.resolve_in(nullptr, "key1") == k.resolve("key1", ""));
+            check("press: the file names the control, round trip",
+                  km::press_text("key7", 3) == "key7\n3\n" && km::press_control(km::press_text("key7", 3)) == "key7" &&
+                  km::press_control(km::press_text("dial-cw", 9)) == "dial-cw" &&
+                  km::press_control("dial-button") == "dial-button");
+            check("press: Huipad focused is seen, others aren't",
+                  km::is_huipad_focus("io.github.scott8420.Huipad\nhuipad\n") && km::is_huipad_focus("io.github.scott8420.huipad") &&
+                  !km::is_huipad_focus("org.kde.krita\nio.github.scott8420.Huipad\n") && !km::is_huipad_focus("") &&
+                  !km::is_huipad_focus("io.github.scott8420.Huipad.Extra"));
+            check("press: junk names nothing",
+                  km::press_control("").empty() && km::press_control("key0\n1\n").empty() &&
+                  km::press_control("rm -rf\n1\n").empty() && km::press_control("\nkey3\n").empty());
+            check("hidden: an app key over System's names System's",
+                  k.hidden_system(kr, "key3") == &k.system()->bindings.at("key3"));
+            check("hidden: a key the app leaves to System hides nothing", !k.hidden_system(kr, "key13"));
+            check("hidden: System itself and no profile hide nothing",
+                  !k.hidden_system(k.system(), "key3") && !k.hidden_system(nullptr, "key3"));
             check("switch: auto and a name", km::next_pin(k, "Krita", "auto").empty() && km::next_pin(k, "", "Klimt") == "Klimt" &&
                   km::next_pin(k, "Krita", "Gone") == "Krita");
             std::string e2;

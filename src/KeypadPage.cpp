@@ -85,6 +85,11 @@ std::string to_hex(const Gdk::RGBA& c) {
 
 // At most two lines on a key: cut long text (a command) with an ellipsis,
 // on a character boundary (UTF-8).
+// s013: "Brush (B)" for a named key, else just what it does.
+std::string named(const km::Action& a) {
+    return a.label.empty() ? km::describe(a) : a.label + " (" + km::describe(a) + ")";
+}
+
 std::string short_text(const std::string& s, std::size_t max_chars = 22) {
     std::size_t chars = 0, i = 0;
     for (; i < s.size(); ++i) {
@@ -164,6 +169,7 @@ void DialWheel::draw(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h) {
         cr->set_source_rgba(z.r, z.g, z.b, z.a);
         cr->fill_preserve();
         if (c == m_hover) { cr->set_source_rgba(1, 1, 1, 0.14); cr->fill_preserve(); }
+        if (c == m_flash) { cr->set_source_rgba(1, 1, 1, 0.55); cr->fill_preserve(); }
         if (z.selected) {
             cr->set_source_rgba(1, 1, 1, 1);
             cr->set_line_width(3);
@@ -244,6 +250,8 @@ KeypadPage::KeypadPage(std::string_view name)
       m_wheel_set("keypad.editor.wheel_set"),
       m_command("keypad.editor.command"),
       m_switch("keypad.editor.switch"),
+      m_label("keypad.editor.label"),
+      m_label_clear("keypad.editor.label_clear"),
       m_swatches("keypad.editor.swatches", Gtk::Orientation::HORIZONTAL, 6),
       m_color_reset("keypad.editor.color_reset"),
       m_color_hint("keypad.editor.color_hint"),
@@ -310,7 +318,17 @@ void KeypadPage::build() {
         says->set_xalign(0.0f);
         says->set_vexpand(true);
         says->set_valign(Gtk::Align::END);
-        box->append(*num);
+        // s010: the number, and "over System" when an app profile sets the
+        // key over System's own binding.
+        auto top = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
+        num->set_hexpand(true);
+        auto over = Gtk::make_managed<Gtk::Label>("over System");
+        over->add_css_class("kp-over");
+        over->set_halign(Gtk::Align::END);
+        over->set_visible(false);
+        top->append(*num);
+        top->append(*over);
+        box->append(*top);
         box->append(*says);
         b->set_child(*box);
         b->set_size_request(92, 58);
@@ -320,6 +338,7 @@ void KeypadPage::build() {
         m_pad.attach(*b, c.col, c.row, c.cols, c.rows);
         m_keys[c.control] = b;
         m_says[c.control] = says;
+        m_over[c.control] = over;
     }
     m_pad_body.append(m_pad);
 
@@ -330,6 +349,7 @@ void KeypadPage::build() {
                                                     GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
     build_editor();
+    watch_file();
     m_body.append(m_pad_body);
     m_body.append(m_editor);
     append(m_body);
@@ -430,21 +450,50 @@ void KeypadPage::build_editor() {
     m_editor.append(m_now);
     m_editor.append(*Gtk::make_managed<Gtk::Separator>());
 
+    // s010: pick what the key does; one section below at a time.
+    auto kinds = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 0);
+    kinds->add_css_class("linked");
+    kinds->add_css_class("kp-kinds");
+    static const char* kKindNames[4] = {"Shortcut", "Switch profile", "Scroll", "Command"};
+    static const char* kKindIds[4]   = {"shortcut", "switch", "scroll", "command"};
+    for (int i = 0; i < 4; ++i) {
+        auto t = Gtk::make_managed<Gtk::ToggleButton>(kKindNames[i]);
+        t->set_name(std::string("keypad.editor.kind.") + kKindIds[i]);
+        t->set_hexpand(true);
+        if (i) t->set_group(*m_kind_buttons[0]);
+        t->signal_toggled().connect([this, i, t] {
+            if (m_painting || !t->get_active()) return;
+            m_kind = i;
+            m_record.set_active(false);
+            show_kind(i);
+        });
+        kinds->append(*t);
+        m_kind_buttons[i] = t;
+        auto sec = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
+        m_kind_sections[i] = sec;
+    }
+    m_editor.append(*kinds);
+    for (auto* sec : m_kind_sections) m_editor.append(*sec);
+    Gtk::Box* into = &m_editor;
+
     const auto row_label = [&](const char* text, const char* hint) {
         auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
-        auto l = Gtk::make_managed<Gtk::Label>(text);
-        l->add_css_class("kp-ed-head");
-        l->set_xalign(0.0f);
+        if (*text) {   // the kind sections: the picker is the heading
+            auto l = Gtk::make_managed<Gtk::Label>(text);
+            l->add_css_class("kp-ed-head");
+            l->set_xalign(0.0f);
+            box->append(*l);
+        }
         auto h = Gtk::make_managed<Gtk::Label>(hint);
         h->add_css_class("kp-ed-hint");
         h->set_xalign(0.0f);
         h->set_wrap(true);
-        box->append(*l);
         box->append(*h);
-        m_editor.append(*box);
+        into->append(*box);
     };
 
-    row_label("Shortcut", "Type it (ctrl+shift+z) and press Enter, or Record and press it.");
+    into = m_kind_sections[0];
+    row_label("", "Type it (ctrl+shift+z) and press Enter, or Record and press it.");
     auto keys_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
     m_chord.set_hexpand(true);
     m_chord.set_placeholder_text("ctrl+z");
@@ -461,15 +510,17 @@ void KeypadPage::build_editor() {
     add_controller(rec);
     keys_row->append(m_chord);
     keys_row->append(m_record);
-    m_editor.append(*keys_row);
+    into->append(*keys_row);
 
-    row_label("Switch profile", "Press it to change profile: Next cycles them, the app and the screen follow.");
+    into = m_kind_sections[1];
+    row_label("", "Press it to change profile: Next cycles them, the app and the screen follow.");
     m_switch_items = Gtk::StringList::create({});
     m_switch.set_model(m_switch_items);
     m_switch.property_selected().signal_changed().connect([this] { on_switch_pick(); });
-    m_editor.append(m_switch);
+    into->append(m_switch);
 
-    row_label("Scroll", "Detents per press or dial step; up is positive.");
+    into = m_kind_sections[2];
+    row_label("", "Detents per press or dial step; up is positive.");
     auto wheel_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
     m_wheel.set_range(-10, 10);
     m_wheel.set_increments(1, 1);
@@ -479,13 +530,27 @@ void KeypadPage::build_editor() {
     m_wheel_set.signal_clicked().connect([this] { on_apply_wheel(); });
     wheel_row->append(m_wheel);
     wheel_row->append(m_wheel_set);
-    m_editor.append(*wheel_row);
+    into->append(*wheel_row);
 
-    row_label("Command", "Runs with sh -c when pressed; Enter sets it.");
+    into = m_kind_sections[3];
+    row_label("", "Runs with sh -c when pressed; Enter sets it.");
     m_command.set_placeholder_text("notify-send hello");
     m_command.signal_activate().connect([this] { on_apply_command(); });
-    m_editor.append(m_command);
+    into->append(m_command);
 
+    into = &m_editor;
+    m_editor.append(*Gtk::make_managed<Gtk::Separator>());
+    // s013: the key's name on the drawing.
+    row_label("Name", "What the key says on the drawing (\"Brush\"). Enter sets it; empty shows what it does.");
+    auto name_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+    m_label.set_hexpand(true);
+    m_label.set_max_length(static_cast<int>(km::kMaxLabel));
+    m_label.signal_activate().connect([this] { on_apply_label(); });
+    m_label_clear.set_label("Clear");
+    m_label_clear.signal_clicked().connect([this] { m_label.set_text(""); on_apply_label(); });
+    name_row->append(m_label);
+    name_row->append(m_label_clear);
+    m_editor.append(*name_row);
     // ── colour: a swatch, the picker, or back to the colour of its kind ────
     row_label("Colour", "How the key looks here. Reset goes back to the colour of what it does.");
     for (const auto& [tint, hex] : kSwatches) {
@@ -551,12 +616,14 @@ void KeypadPage::load() {
     std::string text, why;
     km::Keymap k = km::defaults();
     m_readonly = false;
+    m_saved_text.clear();
     if (std::filesystem::exists(path)) {
         if (!km::read_file(path, text, why)) {
             m_readonly = true;
             say("Couldn't read " + path + ": " + why + ". Showing the starter; nothing will be saved.", true);
         } else if (auto parsed = km::parse(text, why)) {
             k = std::move(*parsed);
+            m_saved_text = text;
             say("Changes save to " + path + " and huipadd picks them up at once.");
         } else {
             m_readonly = true;
@@ -576,9 +643,47 @@ void KeypadPage::load() {
     if (on_profiles_change) on_profiles_change();
 }
 
+// s010: keymap.json edited by hand, restored, or written by another copy of
+// the app. The directory is watched (write_file renames a .tmp over it); a
+// change that isn't the text this page last saved or read reloads the page.
+void KeypadPage::watch_file() {
+    const std::string path = keymap_path();
+    const auto dir = Gio::File::create_for_path(std::filesystem::path(path).parent_path().string());
+    try { dir->make_directory_with_parents(); } catch (const Glib::Error&) {}
+    try {
+        m_watch = dir->monitor_directory(Gio::FileMonitorFlags::WATCH_MOVES);
+        m_watch->signal_changed().connect(
+            [this](const Glib::RefPtr<Gio::File>& f, const Glib::RefPtr<Gio::File>& other, Gio::FileMonitor::Event) {
+                const auto named = [](const Glib::RefPtr<Gio::File>& x) { return x && x->get_basename() == "keymap.json"; };
+                if (!named(f) && !named(other)) return;
+                m_reload.disconnect();
+                m_reload = Glib::signal_timeout().connect([this] { on_file_changed(); return false; }, 300);
+            });
+    } catch (const Glib::Error& e) {
+        if (auto lg = L()) lg->warn("can't watch the keymap folder: {}", e.what());
+    }
+}
+
+void KeypadPage::on_file_changed() {
+    const std::string path = keymap_path();
+    std::string text, why;
+    const bool there = std::filesystem::exists(path) && km::read_file(path, text, why);
+    if (there ? text == m_saved_text : m_saved_text.empty()) return;   // ours, or nothing new
+    if (auto lg = L()) lg->info("keymap.json changed outside the app: reloading");
+    const std::string keep = m_sel;
+    load();
+    m_sel = keep;
+    repaint();
+    if (on_journal_change) on_journal_change();
+    if (!m_readonly)
+        say(there ? "keymap.json was changed outside Huipad: reloaded. Undo starts again from here."
+                  : "keymap.json was removed: showing the starter. Your next change writes it again.");
+}
+
 void KeypadPage::set_profile(const std::string& name) {
     if (name == m_profile || !m_store.profile(name)) return;
     m_profile = name;
+    m_kind = -1;
     m_record.set_active(false);
     repaint();
 }
@@ -635,8 +740,17 @@ void KeypadPage::repaint() {
             button->remove_css_class(c);
         const Shown sh = shown_of(control);
         const km::Action* a = sh.any();
-        m_says[control]->set_text(a ? short_text(km::describe(*a)) : "—");
-        button->set_tooltip_text(km::control_label(control) + (a ? ": " + km::describe(*a) : ""));
+        const km::Action* hidden = keymap.hidden_system(p, control);
+        m_says[control]->set_text(a ? short_text(km::shown(*a)) : "—");
+        // Hiding System's profile switch matters most: from this app the key
+        // can't switch profile any more. Other overrides get a quiet mark.
+        const bool hides_switch = hidden && hidden->kind == km::Action::Kind::Profile;
+        m_over[control]->set_visible(hidden != nullptr);
+        m_over[control]->set_text(hides_switch ? "hides switch" : "over System");
+        if (hides_switch) m_over[control]->add_css_class("kp-over-switch");
+        else m_over[control]->remove_css_class("kp-over-switch");
+        button->set_tooltip_text(km::control_label(control) + (a ? ": " + named(*a) : "") +
+                                 (hidden ? "\nOver System's " + named(*hidden) : ""));
         button->add_css_class(a ? kind_class(*a) : "kp-unbound");
         if (sh.inherited) button->add_css_class("kp-inherited");
         if (control == m_sel) button->add_css_class("kp-selected");
@@ -661,11 +775,13 @@ void KeypadPage::repaint() {
             hex_rgb(hex, z.r, z.g, z.b);
             z.a = sh.inherited ? 0.40 : 0.85;
             z.dark_ink = !sh.inherited && is_light(hex);
-            z.text = km::describe(*a);
+            z.text = km::shown(*a);
         }
         z.selected = control == m_sel;
         m_dial.set_zone(control, z);
-        const std::string what = a ? km::describe(*a) : "nothing";
+        std::string what = a ? km::shown(*a) : "nothing";
+        if (const km::Action* h = keymap.hidden_system(p, control); h && h->kind == km::Action::Kind::Profile)
+            what += " (hides System's switch)";
         dial_line += std::string(dial_line.empty() ? "" : "   ·   ") +
                      (std::string(control) == "dial-ccw" ? "⟲ " + what
                       : std::string(control) == "dial-cw" ? what + " ⟳" : "● " + what);
@@ -679,10 +795,13 @@ void KeypadPage::repaint() {
     const km::Action* sys_here = nullptr;
     if (sys && !is_system) if (auto it = sys->bindings.find(m_sel); it != sys->bindings.end()) sys_here = &it->second;
     if (own && sys_here && sys_here->kind == km::Action::Kind::Profile && own->kind != km::Action::Kind::Profile)
-        m_now.set_text("In " + prof + ": " + km::describe(*own) + ". System's " + km::describe(*sys_here) +
+        m_now.set_text("In " + prof + ": " + named(*own) + ". System's " + named(*sys_here) +
                        " is overridden here -- Use System's to switch from this app too.");
-    else if (own) m_now.set_text("In " + prof + ": " + km::describe(*own));
-    else if (sel.inherited) m_now.set_text("Not set in " + prof + " -- System's: " + km::describe(*sel.inherited));
+    else if (own && sys_here)
+        m_now.set_text("In " + prof + ": " + named(*own) + ", over System's " + named(*sys_here) +
+                       ". Use System's gives the key back.");
+    else if (own) m_now.set_text("In " + prof + ": " + named(*own));
+    else if (sel.inherited) m_now.set_text("Not set in " + prof + " -- System's: " + named(*sel.inherited));
     else m_now.set_text("Does nothing in " + prof + ".");
     m_chord.set_text(own && own->kind == km::Action::Kind::Keys ? own->keys : "");
     m_command.set_text(own && own->kind == km::Action::Kind::Command ? own->command : "");
@@ -705,6 +824,25 @@ void KeypadPage::repaint() {
         m_switch.set_selected(at);
     }
 
+    // s010: the kind showing -- the one picked for this key, else what it
+    // does here (its own, then System's), else Shortcut.
+    {
+        int kind = m_kind;
+        if (kind < 0) {
+            const km::Action* a = own ? &*own : sel.inherited;
+            kind = !a ? 0 : a->kind == km::Action::Kind::Profile ? 1
+                 : a->kind == km::Action::Kind::Wheel ? 2 : a->kind == km::Action::Kind::Command ? 3 : 0;
+        }
+        for (int i = 0; i < 4; ++i) m_kind_buttons[i]->set_active(i == kind);
+        show_kind(kind);
+    }
+
+    // The name (s013): only a key this profile binds has one of its own.
+    if (!m_label.has_focus() || !own) m_label.set_text(own ? own->label : "");
+    m_label.set_placeholder_text(own ? km::describe(*own) : sel.inherited ? "Set the key here first" : "Set what it does first");
+    m_label.set_sensitive(own.has_value() && !m_readonly);
+    m_label_clear.set_sensitive(own.has_value() && !own->label.empty() && !m_readonly);
+
     // Colour: only a key this profile binds has one of its own.
     const bool can_color = own.has_value() && !m_readonly;
     const std::string color = own ? lower(own->color) : std::string();
@@ -723,7 +861,34 @@ void KeypadPage::repaint() {
     m_painting = false;
 }
 
+void DialWheel::flash(const std::string& control) {
+    m_flash = control;
+    queue_draw();
+    m_flash_off.disconnect();
+    m_flash_off = Glib::signal_timeout().connect([this] { m_flash.clear(); queue_draw(); return false; }, 450);
+}
+
+void KeypadPage::flash(const std::string& control) {
+    if (control.rfind("dial", 0) == 0) m_dial.flash(control);
+    else if (auto it = m_keys.find(control); it != m_keys.end()) {
+        Gtk::Button* b = it->second;
+        b->add_css_class("kp-pressed");
+        m_flash_off[control].disconnect();
+        m_flash_off[control] = Glib::signal_timeout().connect([b] { b->remove_css_class("kp-pressed"); return false; }, 450);
+    } else return;
+    // Scott (s011): pressing a key on the pad picks it to edit.
+    select(control);
+    // What it does in the profile showing (huipadd may be in another one).
+    const km::Action* a = m_store.keymap().resolve_in(m_store.profile(m_profile), control);
+    say("On the pad: " + km::control_label(control) + (a ? " -- " + named(*a) + " in " + m_profile : "") + ".");
+}
+
+void KeypadPage::show_kind(int kind) {
+    for (int i = 0; i < 4; ++i) m_kind_sections[i]->set_visible(i == kind);
+}
+
 void KeypadPage::select(const std::string& control) {
+    if (control != m_sel) m_kind = -1;
     m_sel = control;
     m_record.set_active(false);
     repaint();
@@ -741,7 +906,9 @@ void KeypadPage::save() {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
     std::string why;
-    if (km::write_file(path, km::serialize(m_store.keymap()), why)) {
+    const std::string text = km::serialize(m_store.keymap());
+    if (km::write_file(path, text, why)) {
+        m_saved_text = text;   // our own write: the file watch lets it pass
         if (auto lg = L()) lg->info("keymap saved: {}", path);
     } else {
         say("Couldn't save " + path + ": " + why, true);
@@ -854,6 +1021,16 @@ void KeypadPage::on_delete_profile() {
 void KeypadPage::on_tint(const std::string& tint) {
     if (m_readonly) return;
     if (km::verbs::set_tint(m_journal, m_store, m_profile, tint)) after_profile_verb(m_profile);
+}
+
+void KeypadPage::on_apply_label() {
+    if (m_painting || m_readonly) return;
+    const std::string text = m_label.get_text();
+    if (km::verbs::set_label(m_journal, m_store, m_profile, m_sel, text)) {
+        save();
+        say(text.empty() ? km::control_label(m_sel) + " shows what it does again."
+                         : "Saved: " + km::control_label(m_sel) + " is called “" + std::string(m_label.get_text()) + "”.");
+    }
 }
 
 void KeypadPage::on_clear() {

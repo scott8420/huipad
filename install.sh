@@ -12,7 +12,7 @@
 #   ~/.local/share/...         desktop entry, D-Bus service, icons (install-desktop.sh)
 #   ~/.local/share/gnome-shell/extensions/huipad-tile@...   the focus extension (install-extension.sh)
 #
-# Builds first (./build.sh is incremental). Re-run after pulling changes.
+# Builds first (./build.sh rebuilds from scratch when the sources changed).
 # Safe while Huipad runs: the binary is replaced, not overwritten; quit and
 # reopen Huipad to use the new one. An extension change needs a log out / in.
 #
@@ -48,6 +48,9 @@ mkdir -p "$LIB" "$BIN"
 # Copy beside, then rename: a running Huipad keeps its old file, nothing is
 # half-written ("Text file busy" never happens).
 install -m 755 build/huipad "$LIB/.huipad.new" && mv -f "$LIB/.huipad.new" "$LIB/huipad"
+# A Huipad window left open keeps the old code: launching again only raises
+# it (one instance per session). Close it so the next launch is this build.
+if pkill -x huipad 2>/dev/null; then echo "Closed the running Huipad -- start it again for the new build."; fi
 ln -sfn "$LIB/huipad" "$BIN/huipad"
 echo "Installed: $LIB/huipad, linked from $BIN/huipad"
 [ -f build/huipadd ] || { echo "Missing build/huipadd after the build." >&2; exit 1; }

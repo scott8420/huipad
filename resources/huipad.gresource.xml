@@ -13,9 +13,13 @@
 <gresources>
   <gresource prefix="/io/github/scott8420/Huipad/icons/scalable/apps">
     <file preprocess="xml-stripblanks" alias="huipad-logo-symbolic.svg">icons/scalable/apps/huipad-logo-symbolic.svg</file>
+    <!-- s009: the colour app icon (also installed for the app grid). -->
+    <file preprocess="xml-stripblanks" alias="io.github.scott8420.Huipad.svg">icons/scalable/apps/io.github.scott8420.Huipad.svg</file>
   </gresource>
   <!-- s006: the look (Rouster's skin), loaded by look::install(). -->
   <gresource prefix="/io/github/scott8420/Huipad">
     <file>look.css</file>
+    <!-- s009: the About window's Licence tab. -->
+    <file alias="LICENSE">../LICENSE</file>
   </gresource>
 </gresources>

@@ -78,9 +78,12 @@ bool write(KeymapJournal& j, Store& s, const std::string& profile, const std::st
            const std::string& label, std::optional<Action> a) {
     if (!s.profile(profile) || !is_control_key(control)) return false;
     const auto id = Store::id(profile, control);
-    // A new action keeps the key's colour (s006): the colour is the key's.
-    if (a && a->color.empty())
-        if (const auto old = s.binding(id)) a->color = old->color;
+    // A new action keeps the key's colour (s006) and name (s013): they are the key's.
+    if (a)
+        if (const auto old = s.binding(id)) {
+            if (a->color.empty()) a->color = old->color;
+            if (a->label.empty()) a->label = old->label;
+        }
     return j.run(label, {id}, [&] { s.put(id, a ? std::optional<Store::Value>(*a) : std::nullopt); });
 }
 
@@ -145,6 +148,21 @@ bool set_color(KeymapJournal& j, Store& s, const std::string& profile, const std
     if (!s.profile(profile) || !is_control_key(control)) return false;
     const auto id = Store::id(profile, control);
     return j.run((color.empty() ? "Reset colour of " : "Colour of ") + where(profile, control), {id},
+                 [&] { s.put(id, Store::Value{*a}); });
+}
+
+bool set_label(KeymapJournal& j, Store& s, const std::string& profile, const std::string& control,
+               const std::string& label) {
+    std::string l = label;
+    while (!l.empty() && l.back() == ' ') l.pop_back();
+    while (!l.empty() && l.front() == ' ') l.erase(l.begin());
+    if (!valid_label(l)) return false;
+    if (!s.profile(profile) || !is_control_key(control)) return false;
+    const auto id = Store::id(profile, control);
+    auto a = s.binding(id);
+    if (!a || a->label == l) return false;
+    a->label = l;
+    return j.run((l.empty() ? "Clear name of " : "Name of ") + where(profile, control), {id},
                  [&] { s.put(id, Store::Value{*a}); });
 }
 
@@ -275,6 +293,8 @@ const std::vector<Verb>& table() {
              const auto [p, c] = Store::split(f); set_command(j, s, p, c, "notify-send hi"); }},
         {"set_color", [](KeymapJournal& j, Store& s, const Store::Id& f) {
              const auto [p, c] = Store::split(f); set_color(j, s, p, c, "#ff40a0"); }},
+        {"set_label", [](KeymapJournal& j, Store& s, const Store::Id& f) {
+             const auto [p, c] = Store::split(f); set_label(j, s, p, c, "Named"); }},
         {"clear", [](KeymapJournal& j, Store& s, const Store::Id& f) {
              const auto [p, c] = Store::split(f); clear(j, s, p, c); }},
         {"set_switch", [](KeymapJournal& j, Store& s, const Store::Id& f) {

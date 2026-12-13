@@ -44,10 +44,10 @@ fi
 mkdir -p "$APPS" "$ICONS" "$SYMBOLIC" "$SERVICES"
 sed "s|@EXEC@|$APP_EXEC|g" "data/$APP_ID.desktop.in" > "$APPS/$APP_ID.desktop"
 sed "s|@EXEC@|$APP_EXEC|g" "data/$APP_ID.service.in" > "$SERVICES/$APP_ID.service"
-# A colour app icon goes in data/$APP_ID.svg when the app has one; until then
-# the symbolic logo stands in for both.
-if [ -f "data/$APP_ID.svg" ]; then cp "data/$APP_ID.svg" "$ICONS/$APP_ID.svg"
-else                              cp "$LOGO" "$ICONS/$APP_ID.svg"; fi
+# The colour app icon (s009) for the app grid; the symbolic one for panels.
+COLOUR="resources/icons/scalable/apps/$APP_ID.svg"
+if [ -f "$COLOUR" ]; then cp "$COLOUR" "$ICONS/$APP_ID.svg"
+else                      cp "$LOGO" "$ICONS/$APP_ID.svg"; fi
 cp "$LOGO" "$SYMBOLIC/$APP_ID-symbolic.svg"
 
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" || true
@@ -59,4 +59,3 @@ echo "  $SERVICES/$APP_ID.service"
 echo "  $ICONS/$APP_ID.svg"
 echo ""
 echo "Exec points at $APP_EXEC -- re-run this if it moves."
-echo "Try: $APP_EXEC --send \"hello from the command line\""

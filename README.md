@@ -31,7 +31,11 @@ themselves (s004). The app opens on the Keypad page: a drawing of the KD100
 where you click a key and set what it does, per profile (s005). s006: profiles
 in the left panel, the drawn dial, Rouster's colours and per-key colours.
 s007: add / rename / delete app profiles from the app, and a key or the dial
-button can switch profile by hand (shown on screen). See
+button can switch profile by hand (shown on screen). s008: the wireless
+dongle works like the cable. s009: an app logo and an About window (About,
+Credits, Licence, System). s010: the editor picks a kind first, marks app keys
+that cover System's, and reloads when keymap.json changes. s011: a key pressed on the pad lights
+up on the drawing; s012: and selects it. s013: keys can have names. See
 `../docs/HANDOFF.md`.
 
 ## Build & run

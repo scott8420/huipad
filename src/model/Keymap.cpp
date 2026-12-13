@@ -174,6 +174,16 @@ const Action* Keymap::resolve_in(const Profile* p, std::string_view control) con
     return nullptr;
 }
 
+const Action* Keymap::hidden_system(const Profile* p, std::string_view control) const {
+    if (!p || p->apps.empty()) return nullptr;
+    const std::string c(control);
+    if (!p->bindings.count(c)) return nullptr;
+    const Profile* s = system();
+    if (!s || s == p) return nullptr;
+    auto it = s->bindings.find(c);
+    return it == s->bindings.end() ? nullptr : &it->second;
+}
+
 // ── JSON ─────────────────────────────────────────────────────────────────────
 using nlohmann::json;
 
@@ -186,6 +196,13 @@ bool action_from(const json& j, Action& a, std::string& err) {
             return false;
         }
         a.color = j["color"].get<std::string>();
+    }
+    if (j.contains("label")) {
+        if (!j["label"].is_string() || !valid_label(trim(j["label"].get<std::string>()))) {
+            err = "label must be one line of at most 24 characters";
+            return false;
+        }
+        a.label = trim(j["label"].get<std::string>());
     }
     const int kinds = static_cast<int>(j.contains("keys")) + static_cast<int>(j.contains("wheel")) +
                       static_cast<int>(j.contains("command")) + static_cast<int>(j.contains("profile"));
@@ -226,6 +243,7 @@ json action_to(const Action& a) {
         case Action::Kind::Profile: j["profile"] = a.profile; break;
     }
     if (!a.color.empty()) j["color"] = a.color;
+    if (!a.label.empty()) j["label"] = a.label;
     return j;
 }
 }  // namespace
@@ -404,6 +422,16 @@ std::string dial_zone(double dx, double dy, double inner, double outer) {
     return dx < 0 ? std::string(kDialCcw) : std::string(kDialCw);
 }
 
+std::string shown(const Action& a) { return a.label.empty() ? describe(a) : a.label; }
+
+bool valid_label(std::string_view label) {
+    if (label.find_first_of("\n\r\t") != std::string_view::npos) return false;
+    // Count characters, not bytes (a name may be "Zoom ±" or in any language).
+    std::size_t chars = 0;
+    for (unsigned char c : label) if ((c & 0xC0) != 0x80) ++chars;
+    return chars <= kMaxLabel;
+}
+
 bool is_color(std::string_view c) {
     if (c.size() != 7 || c[0] != '#') return false;
     return std::all_of(c.begin() + 1, c.end(), [](char ch) {
@@ -423,6 +451,25 @@ std::string profile_tint(const Keymap& km, const std::string& profile) {
         ++n;
     }
     return "slate";
+}
+
+std::string press_text(std::string_view control, unsigned counter) {
+    return std::string(control) + "\n" + std::to_string(counter) + "\n";
+}
+
+bool is_huipad_focus(std::string_view focus) {
+    std::string_view first = focus.substr(0, focus.find('\n'));
+    while (!first.empty() && (first.back() == '\r' || first.back() == ' ')) first.remove_suffix(1);
+    if (first.size() != kHuipadAppId.size()) return false;
+    for (std::size_t i = 0; i < first.size(); ++i)
+        if (std::tolower(static_cast<unsigned char>(first[i])) != std::tolower(static_cast<unsigned char>(kHuipadAppId[i])))
+            return false;
+    return true;
+}
+
+std::string press_control(std::string_view text) {
+    const std::string_view c = text.substr(0, text.find('\n'));
+    return is_control_key(c) ? std::string(c) : std::string();
 }
 
 std::string next_pin(const Keymap& km, const std::string& pinned, const std::string& target) {
@@ -549,6 +596,25 @@ Keymap defaults() {
     klimt.bindings["dial-cw"]  = keys("]");         // brush size up
     klimt.bindings["dial-ccw"] = keys("[");         // brush size down
     klimt.bindings["dial-button"] = keys("ctrl+1"); // zoom 100% (Photoshop)
+
+    // s013: names on the keys where the shortcut alone says little.
+    const auto name = [](Profile& p, std::initializer_list<std::pair<const char*, const char*>> names) {
+        for (const auto& [c, n] : names)
+            if (auto it = p.bindings.find(c); it != p.bindings.end()) it->second.label = n;
+    };
+    name(sys, {{"key1", "Screenshot"}, {"key2", "Shot window"}, {"key3", "Shot screen"}, {"key4", "Overview"},
+               {"key5", "Workspace ←"}, {"key6", "Workspace →"}, {"key7", "Copy"}, {"key8", "Paste"},
+               {"key9", "Cut"}, {"key10", "Undo"}, {"key11", "Redo"}, {"key18", "Record screen"},
+               {"dial-button", "Apps"}});
+    name(krita, {{"key1", "Undo"}, {"key2", "Redo"}, {"key3", "Brush"}, {"key4", "Eraser"}, {"key5", "Pan"},
+                 {"key6", "Rotate"}, {"key7", "Swap colours"}, {"key8", "Reset colours"}, {"key9", "Mirror"},
+                 {"key10", "Zoom in"}, {"key11", "Zoom out"}, {"key12", "Save"}, {"dial-cw", "Size +"},
+                 {"dial-ccw", "Size −"}, {"dial-button", "Reset rotation"}});
+    name(klimt, {{"key1", "Undo"}, {"key2", "Redo"}, {"key3", "Brush"}, {"key4", "Eraser"}, {"key5", "Pan"},
+                 {"key6", "Rotate"}, {"key7", "Swap colours"}, {"key8", "Default colours"}, {"key9", "Move"},
+                 {"key10", "Zoom in"}, {"key11", "Zoom out"}, {"key12", "Save"}, {"key13", "Marquee"},
+                 {"key14", "Lasso"}, {"key15", "Deselect"}, {"key16", "Fit screen"}, {"dial-cw", "Size +"},
+                 {"dial-ccw", "Size −"}, {"dial-button", "100%"}});
 
     // s006: the starter is colourful (Scott: "make it colorful like rouster").
     // Keys that belong together share a colour; every one can be changed on

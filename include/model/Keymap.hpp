@@ -49,6 +49,7 @@ struct Action {
     std::string command;       // Command
     std::string profile;       // Profile: "next", "auto" or a profile's name (s007)
     std::string color;         // the key's colour on the page, "#rrggbb"; "" = by kind (s006)
+    std::string label;         // the key's name on the page ("Redo"); "" = what it does (s013)
     bool operator==(const Action&) const = default;
 };
 
@@ -90,6 +91,10 @@ struct Keymap {
     const Action* resolve(std::string_view control, std::string_view app) const;
     // The same, in a given profile (a pinned one, s007); null = System only.
     const Action* resolve_in(const Profile* p, std::string_view control) const;
+    // s010: System's action that an app profile hides by binding the same
+    // control itself (the page marks those keys). Null when p is System, the
+    // profile leaves the control to System, or System doesn't bind it.
+    const Action* hidden_system(const Profile* p, std::string_view control) const;
 };
 
 // JSON <-> Keymap. parse() never throws: on any error it returns nullopt and
@@ -102,6 +107,11 @@ std::string serialize(const Keymap& km);
 std::string pretty_chord(std::string_view chord);
 // "Ctrl+Z", "Scroll down", "Scroll up 3", "Run: notify-send hi".
 std::string describe(const Action& a);
+// s013: what the key face says -- its name if it has one, else describe().
+std::string shown(const Action& a);
+// A key name: one line, at most 24 characters (after trimming); "" = none.
+inline constexpr std::size_t kMaxLabel = 24;
+bool valid_label(std::string_view label);
 // "Key 7", "Dial button", "Dial right", "Dial left".
 std::string control_label(std::string_view control);
 // Recording a shortcut: an evdev code -> the chord name huipadd understands
@@ -132,6 +142,17 @@ std::string profile_tint(const Keymap& km, const std::string& profile);
 // -> ... -> last -> Auto. "auto": "". A name: that profile, if it exists
 // (else unchanged).
 std::string next_pin(const Keymap& km, const std::string& pinned, const std::string& target);
+// Live keys (s011): huipadd writes $XDG_RUNTIME_DIR/huipad/press on every
+// press and dial step -- "<control>\n<counter>\n" (the counter makes each
+// press a new write). The app lights that control on the drawn pad.
+std::string press_text(std::string_view control, unsigned counter);
+// The control in a press file; "" if it isn't one.
+std::string press_control(std::string_view text);
+// s011: Huipad itself has focus (the focus file's first id is the app's).
+// Then huipadd sends nothing for a key -- the app selects the pressed key to
+// edit it -- except a profile switch, which still switches.
+inline constexpr std::string_view kHuipadAppId = "io.github.scott8420.Huipad";
+bool is_huipad_focus(std::string_view focus);
 // A name the user can give a profile: not empty, one line, at most 40
 // characters, not "next" / "auto" (they mean something in a profile action).
 bool valid_profile_name(std::string_view name);

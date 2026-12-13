@@ -88,6 +88,10 @@ bool set_command(KeymapJournal& j, Store& s, const std::string& profile, const s
                  const std::string& command);
 // The key's colour on the page ("#rrggbb", "" = back to the colour of its
 // kind). Only a bound key has one; refused on an unbound key.
+// s013: the key's name on the page ("" = back to what it does). Only a key
+// this profile binds; one line, at most 24 characters.
+bool set_label(KeymapJournal& j, Store& s, const std::string& profile, const std::string& control,
+               const std::string& label);
 bool set_color(KeymapJournal& j, Store& s, const std::string& profile, const std::string& control,
                const std::string& color);
 // Unbind: an app profile falls back to System for this control.

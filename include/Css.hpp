@@ -38,6 +38,11 @@ inline const char* HUIPAD_CSS = R"CSS(
     button.kp-key.kp-switch   { background-color: rgba(139, 92, 246, 0.85); }
     button.kp-key.kp-unbound  { background-color: rgba(255, 255, 255, 0.05); color: rgba(255, 255, 255, 0.55); }
     button.kp-key.kp-inherited { opacity: 0.45; }
+    button.kp-key.kp-pressed { opacity: 1; box-shadow: 0 0 0 3px white, 0 0 18px 4px rgba(255,255,255,0.7); }
+    button.kp-key .kp-over { font-size: 0.64em; font-weight: 700; opacity: 0.6; }
+    button.kp-key .kp-over.kp-over-switch { opacity: 1; font-weight: 800; padding: 0 5px; border-radius: 6px;
+                                            background-color: #fbbf24; color: #1b1530; }
+    .kp-kinds button { padding: 4px 6px; }
     button.kp-key.kp-ink-dark { color: #14101f; }
     button.kp-key.kp-selected {
         border: 2px solid #ffffff;
