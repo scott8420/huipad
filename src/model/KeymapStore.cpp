@@ -2,6 +2,8 @@
 #include "model/Look.hpp"
 
 #include <algorithm>
+#include <map>
+#include <set>
 #include <cctype>
 
 namespace huipad::model::keymap {
@@ -236,6 +238,49 @@ bool add_profile(KeymapJournal& j, Store& s, const std::string& name, const std:
     return j.run("Add profile “" + name + "”", {id}, [&] { s.put(id, Store::Value{pl}); });
 }
 
+bool import_profiles(KeymapJournal& j, Store& s, std::vector<Profile> profiles,
+                     std::vector<std::string>* added, std::vector<std::string>* notes) {
+    if (profiles.empty()) return false;
+    // Names first: free against the keymap and against the earlier imports.
+    std::map<std::string, std::string> renamed;   // name in the file -> name here
+    std::set<std::string> taken;
+    for (auto& p : profiles) {
+        if (p.apps.empty() || !check_apps(p.apps, nullptr)) return false;
+        const std::string base = valid_profile_name(p.name) ? p.name : std::string("Imported");
+        std::string name = base;
+        for (int n = 2; s.profile(name) || taken.count(name); ++n) name = base + " " + std::to_string(n);
+        taken.insert(name);
+        renamed[p.name] = name;
+        if (notes && name != p.name) notes->push_back("“" + p.name + "” is here already: imported as “" + name + "”.");
+        p.name = name;
+    }
+    for (auto& p : profiles)
+        for (auto it = p.bindings.begin(); it != p.bindings.end();) {
+            Action& a = it->second;
+            if (a.kind == Action::Kind::Profile && a.profile != "next" && a.profile != "auto") {
+                if (auto r = renamed.find(a.profile); r != renamed.end()) a.profile = r->second;
+                else if (!s.profile(a.profile)) {
+                    if (notes) notes->push_back(control_label(it->first) + " in “" + p.name + "” went to profile “" +
+                                                a.profile + "”, which isn't here: left out.");
+                    it = p.bindings.erase(it);
+                    continue;
+                }
+            }
+            ++it;
+        }
+    std::vector<Store::Id> ids;
+    for (const auto& p : profiles) ids.push_back(Store::profile_id(p.name));
+    const int at = static_cast<int>(s.keymap().profiles.size());
+    const std::string label = profiles.size() == 1 ? "Import “" + profiles[0].name + "”"
+                                                   : "Import " + std::to_string(profiles.size()) + " profiles";
+    const bool ok = j.run(label, ids, [&] {
+        for (std::size_t i = 0; i < profiles.size(); ++i)
+            s.put(ids[i], Store::Value{Placed{profiles[i], at + static_cast<int>(i)}});
+    });
+    if (ok && added) for (const auto& p : profiles) added->push_back(p.name);
+    return ok;
+}
+
 bool rename_profile(KeymapJournal& j, Store& s, const std::string& from, const std::string& to,
                     std::string* error) {
     if (from == to) return false;
@@ -295,6 +340,10 @@ const std::vector<Verb>& table() {
              const auto [p, c] = Store::split(f); set_color(j, s, p, c, "#ff40a0"); }},
         {"set_label", [](KeymapJournal& j, Store& s, const Store::Id& f) {
              const auto [p, c] = Store::split(f); set_label(j, s, p, c, "Named"); }},
+        {"import_profiles", [](KeymapJournal& j, Store& s, const Store::Id& f) {
+             Profile p = *s.profile(Store::split(f).first);
+             if (p.apps.empty()) p.apps = {"org.example.Imported"};
+             import_profiles(j, s, {p}); }},
         {"clear", [](KeymapJournal& j, Store& s, const Store::Id& f) {
              const auto [p, c] = Store::split(f); clear(j, s, p, c); }},
         {"set_switch", [](KeymapJournal& j, Store& s, const Store::Id& f) {

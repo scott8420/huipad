@@ -1,4 +1,7 @@
 #include "KeypadPage.hpp"
+#include <gtkmm/filedialog.h>
+#include <giomm/liststore.h>
+#include <gtkmm/window.h>
 
 #include "Log.hpp"
 #include "model/Look.hpp"
@@ -236,6 +239,7 @@ KeypadPage::KeypadPage(std::string_view name)
       m_rename_entry("keypad.profile.rename.entry"),
       m_apps_label("keypad.profile.apps.label"),
       m_apps("keypad.profile.apps"),
+      m_export("keypad.profile.export"),
       m_delete("keypad.profile.delete"),
       m_body("keypad.body", Gtk::Orientation::HORIZONTAL, 28),
       m_pad_body("keypad.pad_body", Gtk::Orientation::VERTICAL, 10),
@@ -408,6 +412,12 @@ void KeypadPage::build_profile_bar() {
     m_apps.signal_activate().connect([this] { on_set_apps(); });
     m_profile_bar.append(m_apps);
 
+    m_export.set_label("Export…");
+    m_export.set_tooltip_text("Save this profile to a file to share it or keep it; Import profile… reads it back");
+    m_export.set_valign(Gtk::Align::CENTER);
+    m_export.signal_clicked().connect([this] { export_profile(); });
+    m_profile_bar.append(m_export);
+
     m_delete.set_label("Delete profile");
     m_delete.add_css_class("destructive-action");
     m_delete.set_valign(Gtk::Align::CENTER);
@@ -428,6 +438,7 @@ void KeypadPage::paint_profile_bar(const km::Profile* p) {
     m_apps_label.set_visible(app);
     m_apps.set_visible(app);
     m_delete.set_visible(app);
+    m_export.set_visible(app);
     m_delete.set_sensitive(app && !m_readonly);
     m_apps.set_sensitive(!m_readonly);
     if (app && !m_apps.has_focus()) {
@@ -968,6 +979,79 @@ void KeypadPage::after_profile_verb(const std::string& show_profile) {
     save();
     repaint();
     if (on_profiles_change) on_profiles_change();
+}
+
+void KeypadPage::export_profile() {
+    const km::Profile* p = m_store.profile(m_profile);
+    if (!p || p->apps.empty()) return;
+    auto dialog = Gtk::FileDialog::create();
+    dialog->set_title("Export “" + p->name + "”");
+    dialog->set_initial_name(p->name + ".huipad.json");
+    auto* win = dynamic_cast<Gtk::Window*>(get_root());
+    const std::string text = km::export_profile(*p), name = p->name;
+    const auto done = [this, dialog, text, name](const Glib::RefPtr<Gio::AsyncResult>& r) {
+        Glib::RefPtr<Gio::File> f;
+        try { f = dialog->save_finish(r); } catch (const Glib::Error&) { return; }   // cancelled
+        if (!f || f->get_path().empty()) return;
+        std::string why;
+        if (km::write_file(f->get_path(), text, why)) say("Exported “" + name + "” to " + f->get_path() + ".");
+        else say("Couldn't write " + f->get_path() + ": " + why, true);
+    };
+    if (win) dialog->save(*win, done); else dialog->save(done);
+}
+
+void KeypadPage::import_profiles() {
+    if (m_readonly) { say("keymap.json has a mistake; fix it before importing.", true); return; }
+    auto dialog = Gtk::FileDialog::create();
+    dialog->set_title("Import profiles");
+    auto filters = Gio::ListStore<Gtk::FileFilter>::create();
+    auto json = Gtk::FileFilter::create();
+    json->set_name("Huipad profiles (*.json)");
+    json->add_pattern("*.json");
+    filters->append(json);
+    auto all = Gtk::FileFilter::create();
+    all->set_name("All files");
+    all->add_pattern("*");
+    filters->append(all);
+    dialog->set_filters(filters);
+    auto* win = dynamic_cast<Gtk::Window*>(get_root());
+    const auto done = [this, dialog](const Glib::RefPtr<Gio::AsyncResult>& r) {
+        Glib::RefPtr<Gio::File> f;
+        try { f = dialog->open_finish(r); } catch (const Glib::Error&) { return; }   // cancelled
+        if (!f || f->get_path().empty()) return;
+        import_from(f->get_path());
+    };
+    if (win) dialog->open(*win, done); else dialog->open(done);
+}
+
+void KeypadPage::import_starter(const std::string& name) {
+    if (m_readonly) { say("keymap.json has a mistake; fix it before importing.", true); return; }
+    for (const auto& p : km::starter_library()) {
+        if (p.name != name) continue;
+        std::vector<std::string> added, notes;
+        if (!km::verbs::import_profiles(m_journal, m_store, {p}, &added, &notes)) return;
+        after_profile_verb(added.front());
+        std::string msg = "Added “" + added.front() + "” with " + name + "'s own shortcuts.";
+        for (const auto& n : notes) msg += " " + n;
+        say(msg + " Undo takes it back.");
+        return;
+    }
+}
+
+void KeypadPage::import_from(const std::string& path) {
+    std::string text, why;
+    if (!km::read_file(path, text, why)) { say("Couldn't read " + path + ": " + why, true); return; }
+    auto in = km::read_import(text, why);
+    if (!in) { say("Nothing imported from " + path + ": " + why + ".", true); return; }
+    std::vector<std::string> added, notes = in->notes;
+    if (!km::verbs::import_profiles(m_journal, m_store, in->profiles, &added, &notes)) {
+        say("Nothing imported from " + path + ".", true);
+        return;
+    }
+    after_profile_verb(added.front());
+    std::string msg = added.size() == 1 ? "Imported “" + added.front() + "”." : "Imported " + std::to_string(added.size()) + " profiles.";
+    for (const auto& n : notes) msg += " " + n;
+    say(msg + " Undo takes it back.");
 }
 
 bool KeypadPage::add_profile(const std::string& want_name, const std::vector<std::string>& apps) {

@@ -111,6 +111,6 @@ target_link_directories(huipad   PRIVATE ${GTKMM_LIBRARY_DIRS})
 target_compile_options(huipad    PRIVATE ${GTKMM_CFLAGS_OTHER})
 # The session this tree is from (bump with each sNNN zip): shown in About ->
 # System and huipadd's first log line, so a run says which build it is.
-set(HUIPAD_SESSION "s013_key_names")
+set(HUIPAD_SESSION "s016_starter_profiles")
 target_compile_definitions(huipad PRIVATE HUIPAD_VERSION="${PROJECT_VERSION}" HUIPAD_SESSION="${HUIPAD_SESSION}")
 target_compile_definitions(huipadd PRIVATE HUIPAD_VERSION="${PROJECT_VERSION}" HUIPAD_SESSION="${HUIPAD_SESSION}")

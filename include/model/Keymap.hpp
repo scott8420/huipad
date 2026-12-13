@@ -102,6 +102,23 @@ struct Keymap {
 std::optional<Keymap> parse(std::string_view json, std::string& error);
 std::string serialize(const Keymap& km);
 
+// s016: GIMP, Inkscape and Blender with their stock shortcuts -- offered under
+// Import profile..., not part of a new keymap (defaults() stays the starter).
+std::vector<Profile> starter_library();
+
+// ── Sharing profiles (s014) ─────────────────────────────────────────────────
+// A profile as a file: the keymap format holding just that profile, so an
+// export is also a valid keymap.json and any keymap.json can be imported.
+std::string export_profile(const Profile& p);
+// The app profiles in a file to import. System (no apps) is left out with a
+// note -- a keymap has one System, and it stays yours. Nothing usable:
+// nullopt, and `error` says why.
+struct ImportFile {
+    std::vector<Profile> profiles;
+    std::vector<std::string> notes;   // for the person: what was left out
+};
+std::optional<ImportFile> read_import(std::string_view text, std::string& error);
+
 // ── For people (the keypad page, s005) ──────────────────────────────────────
 // "ctrl+shift+z" -> "Ctrl+Shift+Z"; "]" stays "]"; "volumeup" -> "Volume Up".
 std::string pretty_chord(std::string_view chord);
@@ -148,6 +165,13 @@ std::string next_pin(const Keymap& km, const std::string& pinned, const std::str
 std::string press_text(std::string_view control, unsigned counter);
 // The control in a press file; "" if it isn't one.
 std::string press_control(std::string_view text);
+// s015: the top-bar indicator. huipadd's "active" file: the profile in
+// charge, "pinned" or "auto", then every profile's name, one per line (the
+// app reads only the first two lines). The extension asks for a switch by
+// writing "request": the target ("next", "auto" or a profile's name), then
+// a counter. request_target: the target, "" if it isn't one.
+std::string active_text(const Keymap& km, const std::string& current, bool pinned);
+std::string request_target(std::string_view text);
 // s011: Huipad itself has focus (the focus file's first id is the app's).
 // Then huipadd sends nothing for a key -- the app selects the pressed key to
 // edit it -- except a profile switch, which still switches.

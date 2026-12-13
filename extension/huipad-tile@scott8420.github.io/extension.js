@@ -12,19 +12,28 @@
 // a counter so the same name twice still shows). This shows it the way GNOME
 // shows volume / brightness: an OSD in the middle of the screen.
 //
+// s015: TOP BAR. A keypad icon and the profile in charge (huipadd's active
+// file) in the top bar; its menu switches profile -- Follow focus (Auto),
+// Next, or any profile -- by writing $XDG_RUNTIME_DIR/huipad/request, which
+// huipadd honours like a switch key (so the OSD and the app follow).
+//
 // s006: the old quick-settings "send text" tile (a Cairn demo) is gone. The
-// folder keeps its name so an installed copy is replaced, not doubled. A tile
-// may come back later as a profile switcher.
+// folder keeps its name so an installed copy is replaced, not doubled.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
+import Clutter from 'gi://Clutter';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
+import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {focusText, hintLabel} from './lib.js';
+import {focusText, hintLabel, parseActive, indicatorLabel, requestText} from './lib.js';
 
 // ── Focus -> huipadd ─────────────────────────────────────────────────────────
 class FocusWatcher {
@@ -154,12 +163,129 @@ class HintWatcher {
     }
 }
 
+// ── The top bar: the profile in charge, and a menu to switch (s015) ───────
+const RUNTIME = () => GLib.build_filenamev([GLib.get_user_runtime_dir(), 'huipad']);
+
+const HuipadIndicator = GObject.registerClass(
+class HuipadIndicator extends PanelMenu.Button {
+    _init(iconPath) {
+        super._init(0.5, 'Huipad keypad');
+        const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
+        const gicon = GLib.file_test(iconPath, GLib.FileTest.EXISTS)
+            ? Gio.icon_new_for_string(iconPath)
+            : new Gio.ThemedIcon({name: 'input-keyboard-symbolic'});
+        box.add_child(new St.Icon({gicon, style_class: 'system-status-icon'}));
+        this._label = new St.Label({text: '', y_align: Clutter.ActorAlign.CENTER, style_class: 'huipad-label'});
+        box.add_child(this._label);
+        this.add_child(box);
+
+        this._dir = Gio.File.new_for_path(RUNTIME());
+        this._active = null;
+        this._asked = 0;
+        this._monitor = null;
+        this._monitorId = 0;
+        this.connect('destroy', () => this._unwatch());
+        this._watch();
+        this._read();
+        // The menu is built on open, from the list huipadd published.
+        this.menu.connect('open-state-changed', (_m, open) => { if (open) this._buildMenu(); });
+        this._buildMenu();
+    }
+
+    _watch() {
+        try {
+            this._dir.make_directory_with_parents(null);
+        } catch (e) {
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
+                console.log(`huipad: runtime dir: ${e.message}`);
+        }
+        this._monitor = this._dir.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        this._monitorId = this._monitor.connect('changed', (_m, file, other) => {
+            const named = f => f && f.get_basename() === 'active';
+            if (named(file) || named(other))
+                this._read();
+        });
+    }
+
+    _read() {
+        this._dir.get_child('active').load_contents_async(null, (file, res) => {
+            let text = '';
+            try {
+                const [, bytes] = file.load_contents_finish(res);
+                text = new TextDecoder().decode(bytes);
+            } catch (e) {
+                text = '';
+            }
+            this._active = parseActive(text);
+            this._label.text = this._active ? indicatorLabel(this._active) : '';
+        });
+    }
+
+    _buildMenu() {
+        this.menu.removeAll();
+        const a = this._active;
+        const head = new PopupMenu.PopupMenuItem(a ? `Keypad: ${a.name}${a.pinned ? '' : ' (follows focus)'}`
+                                                   : 'Keypad: huipadd isn\'t running', {reactive: false});
+        this.menu.addMenuItem(head);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const add = (label, target, current) => {
+            const item = new PopupMenu.PopupMenuItem(label);
+            item.setOrnament(current ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+            item.connect('activate', () => this._ask(target));
+            this.menu.addMenuItem(item);
+        };
+        add('Follow focus (Auto)', 'auto', a && !a.pinned);
+        for (const name of a ? a.profiles : [])
+            add(name, name, a.pinned && a.name === name);
+        add('Next profile', 'next', false);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const open = new PopupMenu.PopupMenuItem('Open Huipad');
+        open.connect('activate', () => {
+            const app = Shell.AppSystem.get_default().lookup_app('io.github.scott8420.Huipad.desktop');
+            if (app)
+                app.activate();
+            else
+                GLib.spawn_command_line_async(GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'huipad']));
+        });
+        this.menu.addMenuItem(open);
+    }
+
+    _ask(target) {
+        const bytes = new GLib.Bytes(new TextEncoder().encode(requestText(target, `${Date.now()}.${++this._asked}`)));
+        this._dir.get_child('request').replace_contents_bytes_async(bytes, null, false,
+            Gio.FileCreateFlags.REPLACE_DESTINATION, null, (file, res) => {
+                try {
+                    file.replace_contents_finish(res);
+                } catch (e) {
+                    console.log(`huipad: request: ${e.message}`);
+                }
+            });
+    }
+
+    _unwatch() {
+        if (this._monitor) {
+            this._monitor.disconnect(this._monitorId);
+            this._monitor.cancel();
+            this._monitor = null;
+        }
+    }
+});
+
 export default class HuipadFocusExtension extends Extension {
     enable() {
         this._focus = new FocusWatcher();
         this._focus.start();
         this._hint = new HintWatcher(`${this.path}/icons/huipad-logo-symbolic.svg`);
         this._hint.start();
+        // The top bar is extra: if it fails on some shell, focus and the
+        // hint above keep working.
+        try {
+            this._indicator = new HuipadIndicator(`${this.path}/icons/huipad-logo-symbolic.svg`);
+            Main.panel.addToStatusArea(this.uuid, this._indicator);
+        } catch (e) {
+            console.log(`huipad: top bar: ${e.message}`);
+            this._indicator = null;
+        }
     }
 
     disable() {
@@ -167,5 +293,7 @@ export default class HuipadFocusExtension extends Extension {
         this._focus = null;
         this._hint?.stop();
         this._hint = null;
+        this._indicator?.destroy();
+        this._indicator = null;
     }
 }

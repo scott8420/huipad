@@ -1,5 +1,5 @@
 // node tools/test_extension_lib.mjs -- the focus extension's pure helpers.
-import {focusText, hintLabel} from '../extension/huipad-tile@scott8420.github.io/lib.js';
+import {focusText, hintLabel, parseActive, indicatorLabel, requestText} from '../extension/huipad-tile@scott8420.github.io/lib.js';
 
 let pass = 0, fail = 0;
 function check(name, ok, detail = '') {
@@ -27,6 +27,20 @@ check('focus: blanks and non-strings are skipped',
 check('hint: name then counter -> the name', hintLabel('Krita\n3\n') === 'Keypad: Krita');
 check('hint: Auto shows which profile', hintLabel('Auto (System)\n4\n') === 'Keypad: Auto (System)');
 check('hint: empty -> nothing', hintLabel('') === '' && hintLabel(null) === '');
+
+// Top bar (s015).
+{
+    const a = parseActive('Krita\npinned\nSystem\nKrita\nKlimt\n');
+    check('topbar: active parses name, pinned, profiles',
+          a && a.name === 'Krita' && a.pinned && a.profiles.join(',') === 'System,Krita,Klimt', JSON.stringify(a));
+    const b = parseActive('System\nauto\n');
+    check('topbar: an older active file (no list) still parses', b && !b.pinned && b.profiles.length === 0);
+    check('topbar: empty -> null', parseActive('') === null && parseActive(null) === null);
+    check('topbar: label says auto when following focus',
+          indicatorLabel(b) === 'System · auto' && indicatorLabel(a) === 'Krita' && indicatorLabel(null) === '');
+    check('topbar: long names are cut', indicatorLabel({name: 'A very long profile name here', pinned: true}).length === 18);
+    check('topbar: request text', requestText('next', 7) === 'next\n7\n');
+}
 
 console.log('-----------------------------------------------');
 console.log(`${pass} pass / ${fail} fail`);

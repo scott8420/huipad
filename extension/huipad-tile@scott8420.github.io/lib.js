@@ -1,4 +1,4 @@
-// Huipad focus -- the extension's pure helpers (no gi:// imports), so they are
+// Huipad -- the extension's pure helpers (no gi:// imports), so they are
 // tested with node outside the shell: node tools/test_extension_lib.mjs
 
 // ── Focus (s004, M3) ────────────────────────────────────────────────────────
@@ -45,4 +45,33 @@ export function hintLabel(text) {
         return '';
     const first = text.split('\n')[0].trim();
     return first ? `Keypad: ${first}` : '';
+}
+
+// ── Top bar (s015) ──────────────────────────────────────────────────────────
+// huipadd's active file: the profile in charge, "pinned" or "auto", then every
+// profile's name. -> {name, pinned, profiles}; null when there is nothing.
+export function parseActive(text) {
+    if (typeof text !== 'string' || !text.trim())
+        return null;
+    const lines = text.split('\n').map(l => l.trim());
+    const name = lines[0];
+    if (!name)
+        return null;
+    const profiles = lines.slice(2).filter(l => l);
+    return {name, pinned: lines[1] === 'pinned', profiles};
+}
+
+// What the top bar shows beside the logo: the profile, "· auto" when it
+// follows focus.
+export function indicatorLabel(active) {
+    if (!active)
+        return '';
+    const name = active.name.length > 18 ? `${active.name.slice(0, 17)}…` : active.name;
+    return active.pinned ? name : `${name} · auto`;
+}
+
+// The request file the menu writes: the target, then a counter (so asking
+// for the same thing twice is still a change huipadd sees).
+export function requestText(target, counter) {
+    return `${target}\n${counter}\n`;
 }

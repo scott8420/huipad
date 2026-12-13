@@ -36,8 +36,12 @@
 //                                         the control, then a counter; the app
 //                                         lights it on the drawn pad (also
 //                                         with --listen and --dry-run)
+//   $XDG_RUNTIME_DIR/huipad/request       the top-bar menu asks for a switch
+//                                         (s015): next / auto / a name, then
+//                                         a counter
 //   $XDG_RUNTIME_DIR/huipad/active        the profile in charge now, then
-//                                         "pinned" or "auto" (s007); the app
+//                                         "pinned" or "auto" (s007), then all
+//                                         profile names (s015); the app
 //                                         marks it and follows a hand switch
 //
 // Unplug and replug is handled: a vanished node closes everything and the
@@ -211,11 +215,12 @@ struct Context {
     // Layered lookup in the profile in charge (an app profile falls back to System).
     const km::Action* resolve(std::string_view control) const { return keymap.resolve_in(current(), control); }
 
-    // The profile in charge, for the app: "<name>\n<pinned|auto>\n".
+    // The profile in charge, for the app: "<name>\n<pinned|auto>\n", then
+    // every profile's name for the top-bar menu (s015).
     std::string published;
     void publish() {
         const km::Profile* p = current();
-        const std::string text = std::string(p ? p->name : "") + "\n" + (pinned.empty() ? "auto" : "pinned") + "\n";
+        const std::string text = km::active_text(keymap, p ? p->name : "", !pinned.empty());   // s015: + the list
         if (text == published) return;
         published = text;
         std::error_code ec;
@@ -224,6 +229,25 @@ struct Context {
         const fs::path f = dir / "active", tmp = dir / "active.tmp";
         { std::ofstream(tmp) << text; }
         fs::rename(tmp, f, ec);
+    }
+
+    // s015: the top-bar menu asks for a switch ("request": target, counter).
+    // The file as last seen: one write can raise more than one event (GIO's
+    // replace), and "next" must not run twice. Read once at start, unacted:
+    // a request left from before isn't a new one.
+    std::string last_request;
+    void prime_request() { last_request = slurp(runtime_dir() / "request"); }
+    void load_request() {
+        const std::string text = slurp(runtime_dir() / "request");
+        if (text == last_request) return;
+        last_request = text;
+        const std::string t = km::request_target(text);
+        if (t.empty()) return;
+        bool known = t == "next" || t == "auto";
+        for (const auto& p : keymap.profiles) known |= p.name == t;
+        if (!known) { L()->warn("top bar asked for profile \"{}\", which isn't in the keymap", t); return; }
+        L()->info("top bar: switch to {}", t);
+        switch_profile(t);
     }
 
     // Every press and dial step, for the app's live pad (s011).
@@ -508,7 +532,7 @@ struct Watch {
         runtime_wd = inotify_add_watch(fd, runtime_dir().c_str(), IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
     }
     // Drain; report which files changed.
-    void read(bool& keymap, bool& focus) {
+    void read(bool& keymap, bool& focus, bool& request) {
         alignas(inotify_event) std::array<char, 4096> buf{};
         for (;;) {
             const ssize_t n = ::read(fd, buf.data(), buf.size());
@@ -518,6 +542,7 @@ struct Watch {
                 const std::string name = e->len ? e->name : "";
                 if (e->wd == config_wd && name == "keymap.json") keymap = true;
                 if (e->wd == runtime_wd && name == "focus") focus = true;
+                if (e->wd == runtime_wd && name == "request") request = true;   // s015
                 i += static_cast<ssize_t>(sizeof(inotify_event) + e->len);
             }
         }
@@ -584,6 +609,7 @@ int main(int argc, char** argv) {
     watch.open();
     ctx.load_keymap();
     ctx.load_focus();
+    ctx.prime_request();
     Output out;
     if (!g_opt.dry_run) out.open();
     Actor act(ctx, out);
@@ -610,10 +636,11 @@ int main(int argc, char** argv) {
             break;
         }
         if (first && (fds[0].revents & POLLIN)) {
-            bool k = false, f = false;
-            watch.read(k, f);
+            bool k = false, f = false, q = false;
+            watch.read(k, f, q);
             if (k) ctx.load_keymap();
             if (f) ctx.load_focus();
+            if (q) ctx.load_request();
         }
         bool gone = false;
         for (std::size_t i = first; i < fds.size(); ++i) {

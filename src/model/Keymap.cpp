@@ -52,6 +52,11 @@ const std::vector<std::pair<std::string_view, int>>& named_keys() {
         {"volumeup", KEY_VOLUMEUP}, {"volumedown", KEY_VOLUMEDOWN}, {"mute", KEY_MUTE},
         {"playpause", KEY_PLAYPAUSE}, {"next", KEY_NEXTSONG}, {"previous", KEY_PREVIOUSSONG},
         {"brightnessup", KEY_BRIGHTNESSUP}, {"brightnessdown", KEY_BRIGHTNESSDOWN},
+        // s016: the number pad (Blender's views live there).
+        {"kp0", KEY_KP0}, {"kp1", KEY_KP1}, {"kp2", KEY_KP2}, {"kp3", KEY_KP3}, {"kp4", KEY_KP4},
+        {"kp5", KEY_KP5}, {"kp6", KEY_KP6}, {"kp7", KEY_KP7}, {"kp8", KEY_KP8}, {"kp9", KEY_KP9},
+        {"kpplus", KEY_KPPLUS}, {"kpminus", KEY_KPMINUS}, {"kpasterisk", KEY_KPASTERISK},
+        {"kpslash", KEY_KPSLASH}, {"kpperiod", KEY_KPDOT}, {"kpdot", KEY_KPDOT}, {"kpenter", KEY_KPENTER},
     };
     return k;
 }
@@ -315,6 +320,30 @@ std::string serialize(const Keymap& km) {
     return j.dump(2) + "\n";
 }
 
+std::string export_profile(const Profile& p) {
+    Keymap one;
+    one.profiles.push_back(p);
+    return serialize(one);
+}
+
+std::optional<ImportFile> read_import(std::string_view text, std::string& error) {
+    auto km = parse(text, error);
+    if (!km) return std::nullopt;
+    ImportFile f;
+    for (auto& p : km->profiles) {
+        if (p.apps.empty()) {
+            f.notes.push_back("“" + p.name + "” is a System profile (no apps); yours stays, so it wasn't imported.");
+            continue;
+        }
+        f.profiles.push_back(std::move(p));
+    }
+    if (f.profiles.empty()) {
+        error = f.notes.empty() ? "there are no profiles in it" : "it has only a System profile -- import takes app profiles";
+        return std::nullopt;
+    }
+    return f;
+}
+
 // ── For people ──────────────────────────────────────────────────────────────
 std::string pretty_chord(std::string_view chord) {
     static const std::vector<std::pair<std::string_view, std::string_view>> names = {
@@ -332,6 +361,10 @@ std::string pretty_chord(std::string_view chord) {
         {"volumeup", "Volume Up"}, {"volumedown", "Volume Down"}, {"mute", "Mute"},
         {"playpause", "Play/Pause"}, {"next", "Next Track"}, {"previous", "Previous Track"},
         {"brightnessup", "Brightness Up"}, {"brightnessdown", "Brightness Down"},
+        {"kp0", "Num 0"}, {"kp1", "Num 1"}, {"kp2", "Num 2"}, {"kp3", "Num 3"}, {"kp4", "Num 4"},
+        {"kp5", "Num 5"}, {"kp6", "Num 6"}, {"kp7", "Num 7"}, {"kp8", "Num 8"}, {"kp9", "Num 9"},
+        {"kpplus", "Num +"}, {"kpminus", "Num -"}, {"kpasterisk", "Num *"}, {"kpslash", "Num /"},
+        {"kpperiod", "Num ."}, {"kpdot", "Num ."}, {"kpenter", "Num Enter"},
     };
     std::string out;
     std::size_t pos = 0;
@@ -457,6 +490,18 @@ std::string press_text(std::string_view control, unsigned counter) {
     return std::string(control) + "\n" + std::to_string(counter) + "\n";
 }
 
+std::string active_text(const Keymap& km, const std::string& current, bool pinned) {
+    std::string t = current + "\n" + (pinned ? "pinned" : "auto") + "\n";
+    for (const auto& p : km.profiles) t += p.name + "\n";
+    return t;
+}
+
+std::string request_target(std::string_view text) {
+    const std::string t = trim(std::string(text.substr(0, text.find('\n'))));
+    if (t == "next" || t == "auto") return t;
+    return valid_profile_name(t) ? t : std::string();
+}
+
 bool is_huipad_focus(std::string_view focus) {
     std::string_view first = focus.substr(0, focus.find('\n'));
     while (!first.empty() && (first.back() == '\r' || first.back() == ' ')) first.remove_suffix(1);
@@ -516,6 +561,75 @@ bool write_file(const std::string& path, const std::string& text, std::string& w
     fs::rename(tmp, path, ec);
     if (ec) { why = ec.message(); fs::remove(tmp, ec); return false; }
     return true;
+}
+
+// s016: more starter profiles (Scott: GIMP, Inkscape, Blender), each app's
+// stock shortcuts, named and coloured like the starter. Offered under
+// Import profile... (one undo step), not put into a new keymap: System,
+// Krita and Klimt stay the starter.
+std::vector<Profile> starter_library() {
+    struct B { const char* control; const char* chord; const char* label; const char* color; };
+    const auto make = [](const char* name, std::vector<std::string> apps, const char* tint, std::initializer_list<B> bs) {
+        Profile p{name, std::move(apps), {}, tint};
+        for (const auto& b : bs) {
+            Action a;
+            if (std::string_view(b.chord).rfind("wheel:", 0) == 0) {
+                a.kind = Action::Kind::Wheel;
+                a.wheel = std::stoi(std::string(b.chord + 6));
+            } else {
+                a.kind = Action::Kind::Keys;
+                a.keys = b.chord;
+                a.codes = parse_chord(b.chord).value_or(std::vector<int>{});
+            }
+            a.label = b.label;
+            a.color = b.color;
+            p.bindings[b.control] = std::move(a);
+        }
+        return p;
+    };
+    const char* amber = "#f59e0b", *magenta = "#d946ef", *sky = "#0ea5e9", *orange = "#f97316",
+              *teal = "#14b8a6", *emerald = "#10b981", *lime = "#84cc16", *violet = "#8b5cf6", *rose = "#f43f5e";
+    std::vector<Profile> out;
+    // GIMP 2.10 / 3.0 defaults.
+    out.push_back(make("GIMP", {"org.gimp.GIMP", "gimp", "gimp-2.10", "gimp-3.0"}, "orange", {
+        {"key1", "ctrl+z", "Undo", amber}, {"key2", "ctrl+y", "Redo", amber},
+        {"key3", "p", "Paintbrush", magenta}, {"key4", "shift+e", "Eraser", magenta},
+        {"key5", "space", "Pan", sky}, {"key6", "m", "Move", sky},
+        {"key7", "x", "Swap colours", orange}, {"key8", "d", "Default colours", orange},
+        {"key9", "r", "Rect select", lime}, {"key10", "f", "Free select", lime},
+        {"key11", "ctrl+shift+a", "Select none", lime}, {"key12", "ctrl+s", "Save", emerald},
+        {"key13", "n", "Pencil", magenta}, {"key14", "o", "Colour picker", orange},
+        {"key15", "1", "Zoom 100%", teal}, {"key16", "ctrl+shift+j", "Fit window", teal},
+        {"dial-cw", "]", "Size +", magenta}, {"dial-ccw", "[", "Size −", magenta},
+        {"dial-button", "ctrl+shift+j", "Fit window", teal},
+    }));
+    // Inkscape 1.x defaults.
+    out.push_back(make("Inkscape", {"org.inkscape.Inkscape", "inkscape"}, "teal", {
+        {"key1", "ctrl+z", "Undo", amber}, {"key2", "ctrl+shift+z", "Redo", amber},
+        {"key3", "s", "Select", sky}, {"key4", "n", "Nodes", sky},
+        {"key5", "b", "Pen", magenta}, {"key6", "p", "Pencil", magenta},
+        {"key7", "t", "Text", violet}, {"key8", "r", "Rectangle", violet},
+        {"key9", "e", "Ellipse", violet}, {"key10", "ctrl+g", "Group", lime},
+        {"key11", "ctrl+shift+g", "Ungroup", lime}, {"key12", "ctrl+s", "Save", emerald},
+        {"key13", "ctrl+d", "Duplicate", lime}, {"key14", "3", "Zoom selection", teal},
+        {"key15", "1", "Zoom 1:1", teal}, {"key16", "4", "Zoom drawing", teal},
+        {"dial-cw", "=", "Zoom in", teal}, {"dial-ccw", "-", "Zoom out", teal},
+        {"dial-button", "5", "Fit page", teal},
+    }));
+    // Blender 4.x defaults (3D viewport).
+    out.push_back(make("Blender", {"org.blender.Blender", "blender"}, "amber", {
+        {"key1", "ctrl+z", "Undo", amber}, {"key2", "ctrl+shift+z", "Redo", amber},
+        {"key3", "g", "Grab", magenta}, {"key4", "r", "Rotate", magenta},
+        {"key5", "s", "Scale", magenta}, {"key6", "tab", "Edit mode", violet},
+        {"key7", "kp1", "Front", sky}, {"key8", "kp3", "Right", sky},
+        {"key9", "kp7", "Top", sky}, {"key10", "kp5", "Ortho / persp", sky},
+        {"key11", "kp0", "Camera", sky}, {"key12", "ctrl+s", "Save", emerald},
+        {"key13", "shift+a", "Add", lime}, {"key14", "shift+d", "Duplicate", lime},
+        {"key15", "x", "Delete", rose}, {"key16", "ctrl+space", "Maximize", teal},
+        {"dial-cw", "wheel:-1", "Zoom out", teal}, {"dial-ccw", "wheel:1", "Zoom in", teal},
+        {"dial-button", "kpperiod", "Frame selected", teal},
+    }));
+    return out;
 }
 
 Keymap defaults() {

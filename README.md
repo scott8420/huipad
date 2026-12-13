@@ -35,7 +35,9 @@ button can switch profile by hand (shown on screen). s008: the wireless
 dongle works like the cable. s009: an app logo and an About window (About,
 Credits, Licence, System). s010: the editor picks a kind first, marks app keys
 that cover System's, and reloads when keymap.json changes. s011: a key pressed on the pad lights
-up on the drawing; s012: and selects it. s013: keys can have names. See
+up on the drawing; s012: and selects it. s013: keys can have names. s014: export a profile to a file and import it
+back (or someone else's). s015: the profile in charge in the top bar, with a
+menu to switch. s016: ready-made GIMP, Inkscape and Blender profiles. See
 `../docs/HANDOFF.md`.
 
 ## Build & run

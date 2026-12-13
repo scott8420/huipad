@@ -91,6 +91,12 @@ public:
     std::string tint_of(const std::string& name) const;
     // s007: a new app profile (from the Shell's app picker). Shows it.
     bool add_profile(const std::string& want_name, const std::vector<std::string>& apps);
+    // s014: share a profile -- export the one showing to a file, or import
+    // the app profiles in a file (an export, or someone's keymap.json).
+    void export_profile();
+    void import_profiles();
+    void import_from(const std::string& path);   // also the Xvfb check
+    void import_starter(const std::string& name);   // s016: GIMP / Inkscape / Blender
 
     std::function<void()> on_journal_change;    // the Shell re-labels Undo / Redo
     std::function<void()> on_profiles_change;   // the list or the profile showing changed
@@ -153,6 +159,7 @@ private:
     widgets::Entry    m_rename_entry;
     widgets::Label    m_apps_label;
     widgets::Entry    m_apps;
+    widgets::Button   m_export;          // s014
     widgets::Button   m_delete;
 
     widgets::Box      m_body;

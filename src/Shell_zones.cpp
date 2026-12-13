@@ -1,4 +1,8 @@
 #include "Shell.hpp"
+#include <gtkmm/menubutton.h>
+#include <gtkmm/separator.h>
+#include <gtkmm/popover.h>
+#include "model/Keymap.hpp"
 #include "Look.hpp"
 
 #include <gtkmm/headerbar.h>
@@ -72,6 +76,42 @@ void Shell::build_sidebar() {  // zone: brand + PROFILES list
     m_add_profile.set_popover(*m_picker);
     m_add_profile.set_direction(Gtk::ArrowType::UP);
     m_sidebar.append(m_add_profile);
+    // s014: profiles from a file (an export, or a whole keymap.json).
+    // s016: or a ready-made one for GIMP / Inkscape / Blender.
+    auto import = Gtk::make_managed<Gtk::MenuButton>();
+    import->set_name("shell.import_profile");
+    import->set_label("Import profile…");
+    import->add_css_class("add-profile");
+    import->set_direction(Gtk::ArrowType::UP);
+    import->set_tooltip_text("A ready-made profile for GIMP, Inkscape or Blender, or one from a file someone exported");
+    auto pop = Gtk::make_managed<Gtk::Popover>();
+    auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
+    box->set_margin(6);
+    auto head = Gtk::make_managed<Gtk::Label>("Ready-made, with the app's own shortcuts");
+    head->add_css_class("dim-label");
+    head->set_xalign(0.0f);
+    head->set_margin_bottom(4);
+    box->append(*head);
+    for (const auto& p : model::keymap::starter_library()) {
+        auto b = Gtk::make_managed<Gtk::Button>(p.name);
+        b->set_name("shell.import_profile." + p.name);
+        b->add_css_class("flat");
+        b->set_halign(Gtk::Align::FILL);
+        if (auto* l = dynamic_cast<Gtk::Label*>(b->get_child())) l->set_xalign(0.0f);
+        const std::string name = p.name;
+        b->signal_clicked().connect([this, pop, name] { pop->popdown(); m_keypad.import_starter(name); });
+        box->append(*b);
+    }
+    box->append(*Gtk::make_managed<Gtk::Separator>());
+    auto file = Gtk::make_managed<Gtk::Button>("From a file…");
+    file->set_name("shell.import_profile.file");
+    file->add_css_class("flat");
+    if (auto* l = dynamic_cast<Gtk::Label*>(file->get_child())) l->set_xalign(0.0f);
+    file->signal_clicked().connect([this, pop] { pop->popdown(); m_keypad.import_profiles(); });
+    box->append(*file);
+    pop->set_child(*box);
+    import->set_popover(*pop);
+    m_sidebar.append(*import);
 }
 
 Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model

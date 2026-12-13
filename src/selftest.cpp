@@ -726,6 +726,77 @@ int main() {
             check("keypad: reset colour", km::verbs::set_color(f.j, f.s, "Krita", "key1", "") &&
                   f.s.binding(km::Store::id("Krita", "key1"))->color.empty());
         }
+        // Sharing profiles (s014).
+        {
+            Fix f;
+            const std::string file = km::export_profile(*f.s.profile("Krita"));
+            std::string e;
+            const auto in = km::read_import(file, e);
+            check("share: an export reads back as the same profile",
+                  in && in->profiles.size() == 1 && in->profiles[0] == *f.s.profile("Krita") && in->notes.empty(), e);
+            check("share: an export is also a keymap file", km::parse(file, e).has_value(), e);
+            std::vector<std::string> added, notes;
+            check("share: import a profile already here -> numbered, one step",
+                  km::verbs::import_profiles(f.j, f.s, in->profiles, &added, &notes) && added == std::vector<std::string>{"Krita 2"} &&
+                  f.s.profile("Krita 2") && f.s.profile("Krita 2")->bindings == f.s.profile("Krita")->bindings &&
+                  f.j.undo_label() == "Import “Krita 2”" && notes.size() == 1, f.j.undo_label());
+            check("share: undo takes it out again", f.j.undo().done && !f.s.profile("Krita 2"));
+            const auto whole = km::read_import(km::serialize(km::defaults()), e);
+            check("share: a whole keymap imports its app profiles, System left out with a note",
+                  whole && whole->profiles.size() == 2 && whole->notes.size() == 1, e);
+            check("share: only a System profile -> nothing to import",
+                  !km::read_import(R"({"profiles":[{"name":"S","bindings":{}}]})", e) && e.find("System") != std::string::npos, e);
+            check("share: not a keymap -> says why", !km::read_import("hello", e) && !e.empty(), e);
+            // Switch keys: to a profile in the import (renamed with it), to one that isn't here (left out).
+            km::Profile a{"Ink", {"org.inkscape.Inkscape"}, {}, {}}, b{"Krita", {"krita"}, {}, {}};
+            km::Action to_b; to_b.kind = km::Action::Kind::Profile; to_b.profile = "Krita";
+            km::Action to_x = to_b; to_x.profile = "Nowhere";
+            km::Action nxt = to_b; nxt.profile = "next";
+            a.bindings["key1"] = to_b; a.bindings["key2"] = to_x; a.bindings["key3"] = nxt;
+            added.clear(); notes.clear();
+            check("share: switch keys follow a rename; a missing target is left out",
+                  km::verbs::import_profiles(f.j, f.s, {a, b}, &added, &notes) &&
+                  added == std::vector<std::string>{"Ink", "Krita 2"} &&
+                  f.s.profile("Ink")->bindings.at("key1").profile == "Krita 2" &&
+                  !f.s.profile("Ink")->bindings.count("key2") && f.s.profile("Ink")->bindings.at("key3").profile == "next" &&
+                  f.j.undo_label() == "Import 2 profiles", f.j.undo_label());
+        }
+        // More starter profiles (s016).
+        {
+            const auto lib = km::starter_library();
+            std::vector<std::string> names;
+            for (const auto& p : lib) names.push_back(p.name);
+            check("library: GIMP, Inkscape, Blender", names == std::vector<std::string>{"GIMP", "Inkscape", "Blender"});
+            bool keys_ok = true, labels_ok = true, apps_ok = true, tint_ok = true;
+            std::string bad;
+            for (const auto& p : lib) {
+                apps_ok &= !p.apps.empty();
+                tint_ok &= model::look::is_tint(p.tint);
+                for (const auto& [c, a] : p.bindings) {
+                    if (a.kind == km::Action::Kind::Keys && a.codes.empty()) { keys_ok = false; bad += p.name + "." + c + " "; }
+                    labels_ok &= !a.label.empty() && km::valid_label(a.label) && km::is_color(a.color);
+                }
+            }
+            check("library: every shortcut is one huipad can send", keys_ok, bad);
+            check("library: every key named and coloured; apps and tint set", labels_ok && apps_ok && tint_ok);
+            check("library: keys 1-16 and the dial in each",
+                  lib[0].bindings.size() == 19 && lib[1].bindings.size() == 19 && lib[2].bindings.size() == 19);
+            std::string e;
+            bool round = true;
+            for (const auto& p : lib) {
+                const auto in = km::read_import(km::export_profile(p), e);
+                round &= in && in->profiles.size() == 1 && in->profiles[0] == p;
+            }
+            check("library: each survives export / import unchanged", round, e);
+            Fix f;
+            std::vector<std::string> added;
+            check("library: importing all three is one step",
+                  km::verbs::import_profiles(f.j, f.s, lib, &added) && added.size() == 3 &&
+                  f.s.keymap().resolve("key7", "org.blender.Blender")->keys == "kp1" &&
+                  f.s.keymap().resolve("key3", "gimp")->label == "Paintbrush");
+            check("keys: the number pad", km::parse_chord("kp1").has_value() && km::parse_chord("kpperiod").has_value() &&
+                  km::pretty_chord("kpplus") == "Num +" && km::key_name(*km::parse_chord("kp7")->begin()) == "kp7");
+        }
         // Key names (s013).
         {
             Fix f;
@@ -840,6 +911,15 @@ int main() {
                   km::is_huipad_focus("io.github.scott8420.Huipad\nhuipad\n") && km::is_huipad_focus("io.github.scott8420.huipad") &&
                   !km::is_huipad_focus("org.kde.krita\nio.github.scott8420.Huipad\n") && !km::is_huipad_focus("") &&
                   !km::is_huipad_focus("io.github.scott8420.Huipad.Extra"));
+            check("topbar: active lists the profiles after the two lines the app reads",
+                  km::active_text(km::defaults(), "Krita", true) == "Krita\npinned\nSystem\nKrita\nKlimt\n" &&
+                  km::active_text(km::defaults(), "System", false).rfind("System\nauto\n", 0) == 0);
+            check("topbar: a request names next / auto / a profile",
+                  km::request_target("next\n4\n") == "next" && km::request_target(" Krita \n5\n") == "Krita" &&
+                  km::request_target("auto") == "auto");
+            check("topbar: junk requests name nothing",
+                  km::request_target("").empty() && km::request_target("\n3\n").empty() &&
+                  km::request_target(std::string(60, 'x')).empty());
             check("press: junk names nothing",
                   km::press_control("").empty() && km::press_control("key0\n1\n").empty() &&
                   km::press_control("rm -rf\n1\n").empty() && km::press_control("\nkey3\n").empty());

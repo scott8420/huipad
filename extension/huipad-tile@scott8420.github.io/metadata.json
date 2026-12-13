@@ -1,8 +1,8 @@
 {
   "uuid": "huipad-tile@scott8420.github.io",
-  "name": "Huipad Focus",
-  "description": "Tells the huipad keypad daemon which app has focus, so its per-app profiles switch by themselves, and shows a profile switched by hand on screen.",
+  "name": "Huipad",
+  "description": "Tells the huipad keypad daemon which app has focus, so its per-app profiles switch by themselves, shows a profile switched by hand on screen, and puts the profile in charge in the top bar with a menu to switch.",
   "shell-version": ["45", "46", "47", "48", "49", "50"],
   "url": "https://github.com/scott8420/huipad",
-  "version": 3
+  "version": 4
 }

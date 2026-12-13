@@ -1,1 +1,4 @@
 /* Huipad Focus has no UI of its own (s006). */
+
+/* s015: the profile beside the keypad icon in the top bar */
+.huipad-label { padding-left: 4px; }

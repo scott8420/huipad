@@ -117,6 +117,11 @@ bool set_apps(KeymapJournal& j, Store& s, const std::string& name, const std::ve
 bool set_tint(KeymapJournal& j, Store& s, const std::string& name, const std::string& tint);
 // "org.kde.krita, krita" / one per line -> {"org.kde.krita", "krita"}:
 // trimmed, ".desktop" dropped, duplicates (any case) dropped.
+// s014: add imported app profiles, as one step. A name already taken gets a
+// number ("Krita 2"); a key that switches to a profile that isn't here (nor
+// in the import) is left out, with a note. `added` gets the names used.
+bool import_profiles(KeymapJournal& j, Store& s, std::vector<Profile> profiles,
+                     std::vector<std::string>* added = nullptr, std::vector<std::string>* notes = nullptr);
 std::vector<std::string> split_apps(std::string_view text);
 // A name for a new profile from an app's display name: itself, or
 // "Name 2", "Name 3", ... if taken.
