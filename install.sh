@@ -16,11 +16,22 @@
 # Safe while Huipad runs: the binary is replaced, not overwritten; quit and
 # reopen Huipad to use the new one. An extension change needs a log out / in.
 #
+# ./install.sh --release  build an optimised copy in build-release/, install that
 # ./install.sh --uninstall  takes all of it out. The keymap stays
 # (~/.config/huipad/keymap.json).
 # ─────────────────────────────────────────────────────────────────────────────
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")"
+
+# --release (see above) may go anywhere on the line: note it, drop it from the
+# options the rest of this script reads.
+RELEASE=0
+BUILD_TREE=build
+rel_args=()
+for a in "$@"; do
+    if [ "$a" = --release ]; then RELEASE=1; BUILD_TREE=build-release; else rel_args+=("$a"); fi
+done
+set -- ${rel_args[@]+"${rel_args[@]}"}
 
 LIB="$HOME/.local/lib/huipad"
 BIN="$HOME/.local/bin"
@@ -41,20 +52,27 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
-./build.sh
-[ -f build/huipad ] || { echo "Missing build/huipad after the build." >&2; exit 1; }
+if [ "$RELEASE" = 1 ]; then
+    [ "${SKIP_DEPS:-0}" = 1 ] || ./build.sh --deps
+    rm -rf build-release   # always from scratch, for the reason build.sh gives
+    cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-release --target huipad huipadd -j"$(nproc)"
+else
+    ./build.sh
+fi
+[ -f $BUILD_TREE/huipad ] || { echo "Missing $BUILD_TREE/huipad after the build." >&2; exit 1; }
 
 mkdir -p "$LIB" "$BIN"
 # Copy beside, then rename: a running Huipad keeps its old file, nothing is
 # half-written ("Text file busy" never happens).
-install -m 755 build/huipad "$LIB/.huipad.new" && mv -f "$LIB/.huipad.new" "$LIB/huipad"
+install -m 755 $BUILD_TREE/huipad "$LIB/.huipad.new" && mv -f "$LIB/.huipad.new" "$LIB/huipad"
 # A Huipad window left open keeps the old code: launching again only raises
 # it (one instance per session). Close it so the next launch is this build.
 if pkill -x huipad 2>/dev/null; then echo "Closed the running Huipad -- start it again for the new build."; fi
 ln -sfn "$LIB/huipad" "$BIN/huipad"
 echo "Installed: $LIB/huipad, linked from $BIN/huipad"
-[ -f build/huipadd ] || { echo "Missing build/huipadd after the build." >&2; exit 1; }
-install -m 755 build/huipadd "$LIB/.huipadd.new" && mv -f "$LIB/.huipadd.new" "$LIB/huipadd"
+[ -f $BUILD_TREE/huipadd ] || { echo "Missing $BUILD_TREE/huipadd after the build." >&2; exit 1; }
+install -m 755 $BUILD_TREE/huipadd "$LIB/.huipadd.new" && mv -f "$LIB/.huipadd.new" "$LIB/huipadd"
 mkdir -p "$(dirname "$UNIT")"
 sed "s|@EXEC@|$LIB/huipadd|" data/huipadd.service.in > "$UNIT"
 systemctl --user daemon-reload
